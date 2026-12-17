@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace DeepSeaLantern
 {
-    public class Sfx : MonoBehaviour
+    public partial class Sfx : MonoBehaviour
     {
         const int SR = 44100;
         static readonly int[] PENTA = { 0, 2, 4, 7, 9, 12, 14, 16 };
@@ -80,6 +80,7 @@ namespace DeepSeaLantern
             bellClip = Clip("bell", 3.4f, d => Tone(d, 440, 3.2f, "sine", .03f, 0));
             for (int i = 0; i < 10; i++) pool.Add(NewSource("sfx" + i));
             BuildAmbient();
+            BuildDopa();
         }
 
         AudioSource NewSource(string name)
@@ -175,7 +176,7 @@ namespace DeepSeaLantern
             float m = Master * ambFade;
             float lfo = .05f + .035f * Mathf.Sin(Time.unscaledTime * .07f * Mathf.PI * 2);
             noiseSrc.volume = Mathf.Clamp01(m * lfo / .05f * .6f);
-            droneSrc.volume = Mathf.Clamp01(m);
+            droneSrc.volume = Mathf.Clamp01(m * (1 - .55f * feverMix)); // 大発光の曲が鳴っているあいだは控えめに
             droneSrc.pitch = droneRoot / 110f;
             if (want && Time.unscaledTime >= nextBell)
             {
@@ -187,6 +188,7 @@ namespace DeepSeaLantern
                 nextBell = Time.unscaledTime + 2.6f + UnityEngine.Random.value * 5.2f;
             }
             foreach (var s in pool) if (s.isPlaying) s.volume = Master;
+            DopaUpdate(dt);
         }
     }
 }

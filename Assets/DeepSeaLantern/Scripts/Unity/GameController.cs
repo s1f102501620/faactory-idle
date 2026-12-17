@@ -12,7 +12,7 @@ using DeepSeaLantern.Core;
 
 namespace DeepSeaLantern
 {
-    public class GameController : MonoBehaviour
+    public partial class GameController : MonoBehaviour
     {
         // ---------- state ----------
         [NonSerialized] public GameState S;
@@ -61,7 +61,8 @@ namespace DeepSeaLantern
         static string B(string s) { return "<b>" + s + "</b>"; }
 
         // ================= UI refs =================
-        Canvas canvas; RectTransform canvasRt, topRt, sceneRt, panelRt, mainRt;
+        // canvas = 海の場面（カメラに描かせてブルームをかける）/ overlay = パネル・上の帯・通知・ダイアログ（ブルームなし）
+        Canvas canvas, overlay; RectTransform canvasRt, overlayRt, topRt, sceneRt, panelRt, mainRt, mainUiRt;
         Text zoneTx, sndTx, luxTx, lpsTx, buffTx, hintTx, introTitle, introSub, tickerTx, goalTx;
         RectTransform goalFill;
         CanvasGroup introCg, tickerCg, hintCg;
@@ -121,7 +122,9 @@ namespace DeepSeaLantern
 
         void SetupCameraAndEvents()
         {
-            var cam = Camera.main;
+            // セットアップしたシーン（Scenes/DeepSea.unity）なら、そこに置いたカメラと演出の仕掛けを使う
+            rig = Find<SceneRig>();
+            var cam = rig != null && rig.cam != null ? rig.cam : Camera.main;
             if (cam == null)
             {
                 var cgo = new GameObject("Main Camera"); cgo.tag = "MainCamera";
@@ -129,6 +132,12 @@ namespace DeepSeaLantern
                 cgo.transform.position = new Vector3(0, 0, -10);
             }
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Pal.Bg;
+            cam.orthographic = true; cam.nearClipPlane = .1f; cam.farClipPlane = 100;
+            if (rig == null) { cam.orthographicSize = 5; cam.transform.position = new Vector3(0, 0, -10); cam.transform.rotation = Quaternion.identity; } // 仕掛けがあれば Cinemachine が動かす
+            UICam = cam;
+            if (rig != null) rig.Init();
+            // URP では Volume がポストプロセスを受け持つ。Built-in のときだけ自前の PostFx を使う
+            if (!SceneRig.UrpActive) { postFx = cam.GetComponent<PostFx>(); if (postFx == null) postFx = cam.gameObject.AddComponent<PostFx>(); }
             if (Find<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
             if (Find<EventSystem>() == null)
             {
@@ -145,16 +154,24 @@ namespace DeepSeaLantern
         void BuildUI()
         {
             var cgo = new GameObject("Canvas", typeof(RectTransform)); cgo.layer = 5; cgo.transform.SetParent(transform, false);
-            canvas = cgo.AddComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 10;
+            canvas = cgo.AddComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = UICam; canvas.planeDistance = 10; canvas.sortingOrder = 10;
             var cs = cgo.AddComponent<CanvasScaler>(); cs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             cs.referenceResolution = new Vector2(1920, 1080); cs.matchWidthOrHeight = .5f;
             cgo.AddComponent<GraphicRaycaster>();
             canvasRt = (RectTransform)cgo.transform;
+            // 仕掛けがあるときは場面を世界に置いて、Cinemachine の寄り・傾き・ゆれが効くようにする
+            if (rig != null) { var fit = cgo.AddComponent<WorldCanvasFit>(); fit.baseOrtho = rig.baseOrtho; fit.Fit(); }
+            var ogo = new GameObject("Overlay", typeof(RectTransform)); ogo.layer = 5; ogo.transform.SetParent(transform, false);
+            overlay = ogo.AddComponent<Canvas>(); overlay.renderMode = RenderMode.ScreenSpaceOverlay; overlay.sortingOrder = 20;
+            var ocs = ogo.AddComponent<CanvasScaler>(); ocs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            ocs.referenceResolution = new Vector2(1920, 1080); ocs.matchWidthOrHeight = .5f;
+            ogo.AddComponent<GraphicRaycaster>();
+            overlayRt = (RectTransform)ogo.transform;
             var bg = UIKit.Img(canvasRt, "Bg", UIKit.White, Pal.Bg); UIKit.Stretch(bg.rectTransform);
             iconFrame = ProcArt.Icon(null, 0, null);
 
             // top bar
-            var top = UIKit.Img(canvasRt, "Top", UIKit.White, Pal.Top); topRt = top.rectTransform;
+            var top = UIKit.Img(overlayRt, "Top", UIKit.White, Pal.Top); topRt = top.rectTransform;
             topRt.anchorMin = new Vector2(0, 1); topRt.anchorMax = new Vector2(1, 1); topRt.pivot = new Vector2(.5f, 1); topRt.sizeDelta = new Vector2(0, 64); topRt.anchoredPosition = Vector2.zero;
             var tl = UIKit.Img(topRt, "Line", UIKit.White, Pal.Line); tl.rectTransform.anchorMin = Vector2.zero; tl.rectTransform.anchorMax = new Vector2(1, 0); tl.rectTransform.sizeDelta = new Vector2(0, 1);
             var title = UIKit.Txt(topRt, "深海ランタン", 28, Pal.Ink, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -173,7 +190,8 @@ namespace DeepSeaLantern
             mainRt = UIKit.Stretch(UIKit.RT("Main", canvasRt), 0, 0, 0, 64);
             var sceneImg = UIKit.Img(mainRt, "Scene", UIKit.White, Pal.Bg); sceneRt = sceneImg.rectTransform; sceneRt.pivot = new Vector2(0, 1);
             sceneImg.gameObject.AddComponent<RectMask2D>();
-            var pimg = UIKit.Img(mainRt, "Panel", UIKit.White, Pal.Panel); panelRt = pimg.rectTransform;
+            mainUiRt = UIKit.Stretch(UIKit.RT("MainUI", overlayRt), 0, 0, 0, 64);
+            var pimg = UIKit.Img(mainUiRt, "Panel", UIKit.White, Pal.Panel); panelRt = pimg.rectTransform;
             var pl = UIKit.Img(panelRt, "Edge", UIKit.White, Pal.Line); pl.rectTransform.anchorMin = Vector2.zero; pl.rectTransform.anchorMax = new Vector2(0, 1); pl.rectTransform.sizeDelta = new Vector2(1, 0); pl.rectTransform.pivot = new Vector2(0, .5f);
             ApplyLayout(true);
 
@@ -183,11 +201,12 @@ namespace DeepSeaLantern
             BuildPanel();
 
             // toasts, modal, flash
-            toastRoot = UIKit.RT("Toasts", canvasRt);
+            toastRoot = UIKit.RT("Toasts", overlayRt);
             toastRoot.anchorMin = toastRoot.anchorMax = new Vector2(1, 1); toastRoot.pivot = new Vector2(1, 1); toastRoot.anchoredPosition = new Vector2(-24, -78); toastRoot.sizeDelta = new Vector2(480, 600);
             var tv = toastRoot.gameObject.AddComponent<VerticalLayoutGroup>(); tv.spacing = 10; tv.childControlWidth = true; tv.childControlHeight = true; tv.childForceExpandHeight = false; tv.childAlignment = TextAnchor.UpperRight;
             BuildModal();
-            flashImg = UIKit.Img(canvasRt, "Flash", UIKit.White, new Color(.75f, .94f, 1f, 0)); UIKit.Stretch(flashImg.rectTransform); flashImg.gameObject.SetActive(false);
+            flashImg = UIKit.Img(overlayRt, "Flash", UIKit.White, new Color(.75f, .94f, 1f, 0)); UIKit.Stretch(flashImg.rectTransform); flashImg.gameObject.SetActive(false);
+            BuildDopa();
         }
 
         bool lastPortrait; bool layoutInit;
@@ -620,6 +639,7 @@ namespace DeepSeaLantern
         }
         void BuildAbyss(Transform p)
         {
+            BuildRelicSection(p);
             var box = Box(p, Pal.Hex("#06283a"), 20, 10);
             H2(box.transform, "潜航");
             Para(box.transform, "生物と強化を手放して、もっと深く潜り直す。真珠・実績・深淵の記憶は残る。真珠1粒ごとに光が増える。", 17);
@@ -659,6 +679,7 @@ namespace DeepSeaLantern
             SetBadge("abyss", showBd ? "!" : null);
             // ここから下はタブを開いているときだけ（見えない一覧を 0.1 秒ごとに組み立てない）
             if (!visible) return;
+            UpdRelicSection();
             pGain.text = "+" + F(g) + " 粒";
             pHave.text = F(GameCore.TreeAvail(S)) + " / " + F(S.pE);
             pBonus.text = "光 +" + F(D.pe * GameCore.PearlEff(S.pE) * 100) + "%";
@@ -755,7 +776,7 @@ namespace DeepSeaLantern
                 new MBtn("やめる"), new MBtn("還流する", "pri", (b, t) =>
                 {
                     if (transitioning) return;
-                    transitioning = true; Flash(); sfx.Dive();
+                    transitioning = true; DiveFx(); sfx.Dive();
                     StartCoroutine(After(.9f, () =>
                     {
                         transitioning = false;
@@ -824,7 +845,7 @@ namespace DeepSeaLantern
         void DoDive(string chId)
         {
             if (transitioning) return;
-            transitioning = true; Flash(); sfx.Dive();
+            transitioning = true; DiveFx(); sfx.Dive();
             StartCoroutine(After(.9f, () =>
             {
                 transitioning = false;
@@ -946,6 +967,7 @@ namespace DeepSeaLantern
                 new[] { "果たした依頼", S.reqN + " 件" }, new[] { "還流", S.loops + " 回 · 星砂 " + F(S.sE) + " 粒" }, new[] { "乗りこえた試練", GameData.C.Count(c => S.chDone.Contains(c.id)) + " / " + GameData.C.Count }, new[] { "深淵の記憶", S.tree.Count + " / " + GameData.T.Count },
                 new[] { "この潜航の時間", Tm((now - S.tRun) / 1000) }, new[] { "海溝の底まで", S.end > 0 ? Tm(S.endPlay > 0 ? S.endPlay : S.play) : "まだ" }, new[] { "遊んだ時間", Tm(S.play) }, new[] { "最高の光/秒", F(S.maxLps, true) }
             };
+            rows.AddRange(DopaStatRows());
             while (statRows.Count < rows.Count) statRows.Add(StatRow(statBox, 2, new float[] { -1, 300 }, false));
             for (int k = 0; k < rows.Count; k++) { statRows[k][0].text = rows[k][0]; statRows[k][1].text = rows[k][1]; }
             DrawHist();
@@ -1060,6 +1082,7 @@ namespace DeepSeaLantern
             volSlider = UIKit.MakeSlider(vr.transform, (float)S_volDefault(), v => { if (S != null) { S.set.vol = Math.Round(v * 20) / 20; SyncSfx(); } });
             CheckBtn(b2.transform, "", () => { S.set.fx = !S.set.fx; SyncSettings(); }, out optFxT);
             CheckBtn(b2.transform, "", () => { MuteInBackground = !MuteInBackground; SyncSettings(); }, out optMuteBgT);
+            BuildDopaSettings(b2.transform);
             if (!Application.isMobilePlatform) CheckBtn(b2.transform, "", ToggleFullscreen, out optFullT);
             var b3 = Box(p, Pal.A(Color.white, .02f)); H3(b3.transform, "ランタンの色");
             skinBox = UIKit.VList(b3.transform, "Skins", 6).transform;
@@ -1108,6 +1131,7 @@ namespace DeepSeaLantern
             if (optFullT != null) optFullT.text = (!IsWindowed ? "■ " : "□ ") + "フルスクリーン（F11）";
             volSlider.SetValueWithoutNotify((float)S.set.vol); volSlider.interactable = S.set.snd;
             sndTx.text = S.set.snd ? "♪" : "×"; sndTx.color = S.set.snd ? Pal.Glow : Pal.Mut;
+            SyncDopaSettings();
             SyncSfx();
         }
         void ToggleSound() { S.set.snd = !S.set.snd; SyncSettings(); if (S.set.snd) sfx.Buy(); }
@@ -1239,15 +1263,16 @@ namespace DeepSeaLantern
         void DoClick(float px, float py)
         {
             if (!started) return;
-            double v = GameCore.Click(S, D, now);
+            var hit = Rogue.Click(S, D, now, Rnd()); double v = hit.v;
             scene.pulse = Mathf.Min(1, scene.pulse + .55f);
             float t = Time.unscaledTime; clickTimes.Add(t); while (clickTimes.Count > 0 && t - clickTimes[0] > 1) clickTimes.RemoveAt(0);
             if (clickTimes.Count > S.burst) S.burst = clickTimes.Count;
             bool cf = now < S.fx.c;
-            scene.PopText(px, py - 10, "+" + F(v, true), cf);
+            if (!hit.crit) scene.PopText(px, py - 10, "+" + F(v, true), cf);
             scene.AddRing(scene.LR * .5f, scene.LR * 1.3f, .7f, 3, cf ? Pal.Gold : Pal.Glow);
             scene.Burst(px, py, cf ? Pal.Gold : Pal.Glow, 6, .8f);
-            sfx.Click(); if (S.set.snd && S.set.bgm && !sfx.AmbRunning) sfx.AmbStart();
+            sfx.Combo(hit.combo); if (S.set.snd && S.set.bgm && !sfx.AmbRunning) sfx.AmbStart();
+            OnClickFx(hit, px, py);
             if (S.clicks >= 3) { hintCg.alpha = 0; introCg.alpha = 0; }
         }
         public void OnFishClick(Vector2 pos)
@@ -1277,6 +1302,7 @@ namespace DeepSeaLantern
             if (sfx != null) sfx.SetDepth(GameCore.Depth(S.life));
             DropButtonSelection();
             HandleKeys();
+            DopaFrame();
         }
 
         // flavor lines
@@ -1332,6 +1358,7 @@ namespace DeepSeaLantern
                 if (g > 0 && dt > 300) Toast("離れていたあいだに", Tm(s2) + "で " + F(g) + " の光が集まった", "");
             }
             else GameCore.Tick(S, D, dt, now);
+            DopaLogic(dt);
             // golden fish
             if (scene.fish == null && now >= S.nextGold && scene.W > 0 && S.ch != "k5") scene.SpawnFish();
             // auto
@@ -1435,7 +1462,7 @@ namespace DeepSeaLantern
 #endif
             if (esc && modalOpen) { CloseModal(); return; }
             if (full) { ToggleFullscreen(); return; }
-            if (mod || modalOpen) return;
+            if (mod || modalOpen || draftOpen) return;
             var sel = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             if (sel != null && sel.GetComponent<InputField>() != null) return;
             if (help) { ShowHelp(); return; }
@@ -1482,11 +1509,12 @@ namespace DeepSeaLantern
             scene.ResetAgents();
             SyncSeg(); SyncSettings(); SetTab(string.IsNullOrEmpty(S.set.tab) ? "life" : S.set.tab);
             hintCg.alpha = S.clicks >= 3 ? 0 : 1;
+            DopaAfterLoad();
         }
         /// <summary>一覧の「作り直し」の印をまとめて消す（次の更新で全部組み直される）</summary>
         void InvalidateViews()
         {
-            upSig = ""; treeSig = ""; achSig = ""; kSig = ""; chSig = ""; skinSig = ""; dexKey = ""; dlogSig = ""; mixKey = "";
+            upSig = ""; treeSig = ""; achSig = ""; kSig = ""; chSig = ""; skinSig = ""; dexKey = ""; dlogSig = ""; mixKey = ""; relicSig = ""; relicHudSig = "";
         }
         void Save()
         {
@@ -1565,7 +1593,10 @@ namespace DeepSeaLantern
                 Item(6, "依頼", "1回潜ると、ときどき依頼が届く。果たすと光のお礼がもらえる。") +
                 Item(7, "試練と海溝の底", "5回潜ると試練が開く。目指すは深度 10,994 m。") +
                 Item(8, "還流", "海溝の底に着くと開く。海ごと光を還して星砂を集め、星座を結ぶ。余った星砂は星の灯台に。") +
-                Small("キーボード：Space でランタンに触れる ／ 1〜0、-、= で上から順に生き物を迎える ／ B で強化をまとめ買い ／ Tab でタブ切り替え ／ M で音のオン・オフ ／ F1 でこの画面 ／ F11 でフルスクリーン ／ Esc で閉じる") + "\n" +
+                Item(9, "コンボと会心", "続けて触れるとコンボが伸び、光が最大3倍に（遺物で上限が伸びる）。たまに会心が出ると ×10。") +
+                Item(10, "深海の大発光", "触れたり待ったりするとゲージがたまり、満タンで大発光。20秒間、光もクリックも ×5。ときどき大潮などの臨時イベントも起きる。") +
+                Item(11, "遺物とレア個体", "この潜航で集めた光が節目に届くと、遺物を3つから1つ選べる（潜航で消える）。光輪をまとったレア個体はつかまえると大きな光。光輪の色が珍しさのしるし。") +
+                Small("キーボード：遺物を選ぶ画面では 1〜3 で選ぶ ／ Space でランタンに触れる ／ 1〜0、-、= で上から順に生き物を迎える ／ B で強化をまとめ買い ／ Tab でタブ切り替え ／ M で音のオン・オフ ／ F1 でこの画面 ／ F11 でフルスクリーン ／ Esc で閉じる") + "\n" +
                 Small("閉じていても光はたまります。進み具合はこの端末に自動で保存されます。"),
                 new MBtn("とじる", "pri"));
         }
@@ -1581,7 +1612,7 @@ namespace DeepSeaLantern
         readonly Queue<Action> modalQueue = new Queue<Action>();
         void BuildModal()
         {
-            var ov = UIKit.Img(canvasRt, "Modal", UIKit.White, new Color(0, .02f, .03f, .72f), true); UIKit.Stretch(ov.rectTransform); modalRoot = ov.gameObject;
+            var ov = UIKit.Img(overlayRt, "Modal", UIKit.White, new Color(0, .02f, .03f, .72f), true); UIKit.Stretch(ov.rectTransform); modalRoot = ov.gameObject;
             var card = UIKit.Img(ov.transform, "Card", UIKit.Round, Pal.Hex("#05222c")); UIKit.Outline(card.gameObject, Pal.Line2);
             var crt = card.rectTransform; crt.anchorMin = crt.anchorMax = new Vector2(.5f, .5f); crt.pivot = new Vector2(.5f, .5f); crt.sizeDelta = new Vector2(680, 0);
             var v = card.gameObject.AddComponent<VerticalLayoutGroup>(); v.padding = new RectOffset(30, 30, 26, 24); v.spacing = 16; v.childControlWidth = true; v.childControlHeight = true; v.childForceExpandWidth = true; v.childForceExpandHeight = false;
@@ -1640,6 +1671,8 @@ namespace DeepSeaLantern
             toasts.Remove(go); if (go != null) Destroy(go);
         }
         void Flash() { StopCoroutine("FlashAnim"); StartCoroutine("FlashAnim"); }
+        /// <summary>潜航・還流の演出。シーンに Timeline があればカメラが沈むカットシーン、なければ白い光</summary>
+        void DiveFx() { if (rig == null || !rig.PlayDive()) Flash(); }
         IEnumerator FlashAnim()
         {
             flashImg.gameObject.SetActive(true); flashImg.transform.SetAsLastSibling();

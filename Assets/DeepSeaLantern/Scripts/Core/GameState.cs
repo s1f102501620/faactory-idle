@@ -83,6 +83,7 @@ namespace DeepSeaLantern.Core
         public int seenP;
         public int rb;
         public List<DiveLog> dlog = new List<DiveLog>();
+        public RogueState rg = new RogueState();
 
         public static double NowMs()
         {
@@ -99,5 +100,6 @@ namespace DeepSeaLantern.Core
         public int nA;
         public string ch;
         public double costM, upM, R, cap, offEff, offCap;
+        public RogueMods rm;
     }
 }
