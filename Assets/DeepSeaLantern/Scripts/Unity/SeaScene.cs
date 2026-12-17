@@ -29,8 +29,8 @@ namespace DeepSeaLantern
             { 5, new[] { 0.1f, 0.86f, 0.27f, 0.68f, 0.42f, 0.96f } }, { 6, new[] { 0.19f, 0.61f, 0.9f } }, { 7, new[] { 0.77f, 0.33f } }, { 9, new[] { 0.5f } } };
 
         // ---------- layers ----------
-        RectTransform Lsky, Lrays, Lfx, Lwall, Lheart, Leye, Lstar, Lsnow, Lwhale, LbedB, Lstatic, LbedF, Lswim, Llant, Lring, Lpart, Lpop, Lfish;
-        RawImage sky, bedBack, bedFront, wallL, wallR;
+        RectTransform Lsky, Lrays, Lfx, Lwall, Lheart, Leye, Lstar, Lsnow, Lwhale, LbedB, Lstatic, LbedF, Lswim, Lvig, Llant, Lring, Lpart, Lpop, Lfish;
+        RawImage sky, bedBack, bedFront, wallL, wallR, vignette;
         Image[] rays = new Image[5];
         Image fzGlow, cfGlow;
         readonly List<Image> specks = new List<Image>();
@@ -90,26 +90,28 @@ namespace DeepSeaLantern
 
             Func<string, RectTransform> L = n => UIKit.Stretch(UIKit.RT(n, root));
             Lsky = L("Sky"); Lrays = L("Rays"); Lfx = L("Fx"); Lwall = L("Walls"); Lheart = L("Heart"); Leye = L("Eye"); Lstar = L("Stars"); Lsnow = L("Snow");
-            Lwhale = L("Whales"); LbedB = L("BedBack"); Lstatic = L("Static"); LbedF = L("BedFront"); Lswim = L("Swimmers"); Llant = L("Lantern");
+            Lwhale = L("Whales"); LbedB = L("BedBack"); Lstatic = L("Static"); LbedF = L("BedFront"); Lswim = L("Swimmers"); Lvig = L("Vignette"); Llant = L("Lantern");
             Lring = L("Rings"); Lpart = L("Particles"); Lpop = L("Pops"); Lfish = L("Fish");
 
             sky = UIKit.RT("SkyImg", Lsky).gameObject.AddComponent<RawImage>(); UIKit.Stretch(sky.rectTransform); sky.texture = skyTex; sky.raycastTarget = true;
             sky.gameObject.AddComponent<PointerTracker>();
-            for (int k = 0; k < 5; k++) { rays[k] = Img(Lrays, raySp, Color.white); rays[k].rectTransform.pivot = new Vector2(.5f, 1); }
-            fzGlow = Img(Lfx, UIKit.Glow, Pal.Coral); cfGlow = Img(Lfx, UIKit.Glow, Pal.Gold);
+            for (int k = 0; k < 5; k++) { rays[k] = Add(Img(Lrays, raySp, Color.white)); rays[k].rectTransform.pivot = new Vector2(.5f, 1); }
+            fzGlow = Glow(Lfx, Pal.Coral); cfGlow = Glow(Lfx, Pal.Gold);
             wallL = Raw(Lwall, wallTex); wallR = Raw(Lwall, wallTex);
-            for (int k = 0; k < 18; k++) { specks.Add(Img(Lwall, UIKit.Glow, speckCol[k % 4])); speckData.Add(new[] { Rnd(), Rnd(), Rnd() * 6 }); }
+            for (int k = 0; k < 18; k++) { specks.Add(Glow(Lwall, speckCol[k % 4])); speckData.Add(new[] { Rnd(), Rnd(), Rnd() * 6 }); }
             bedBack = Raw(LbedB, ProcArt.Bed(true)); bedFront = Raw(LbedF, ProcArt.Bed(false));
+            // 周辺減光：深く潜るほど画面の端が暗くなる（ランタンより奥に置くので、ランタンの光は沈まない）
+            vignette = Raw(Lvig, VignetteTex()); UIKit.Stretch(vignette.rectTransform); vignette.color = new Color(0, .01f, .02f, VIG_MIN);
 
             // lantern
             lant = UIKit.RT("Lantern", Llant); Pos(lant, 0, 0); lant.sizeDelta = Vector2.zero;
-            lHalo = Img(lant, UIKit.Glow, Color.white);
+            lHalo = Glow(lant, Color.white);
             for (int k = 0; k < 2; k++) lRings[k] = Img(lant, dashed, Color.white);
             lArms = ArtImg(lant, arms); lTent = ArtImg(lant, tentacles[0]);
             bellGrp = UIKit.RT("Bell", lant); Pos(bellGrp, 0, 0); bellGrp.sizeDelta = Vector2.zero;
-            lBell = ArtImg(bellGrp, bell); lBellCore = Img(bellGrp, UIKit.Glow, Color.white); lCrown = ArtImg(bellGrp, crown);
-            for (int k = 0; k < 12; k++) motes.Add(Img(lant, UIKit.Glow, Color.white));
-            lCore1 = Img(lant, UIKit.Glow, Color.white); lCore2 = Img(lant, UIKit.Glow, Color.white);
+            lBell = ArtImg(bellGrp, bell); lBellCore = Glow(bellGrp, Color.white); lCrown = ArtImg(bellGrp, crown);
+            for (int k = 0; k < 12; k++) motes.Add(Glow(lant, Color.white));
+            lCore1 = Glow(lant, Color.white); lCore2 = Glow(lant, Color.white);
 
             // lantern hit area
             var hi = UIKit.Img(root, "LanternHit", UIKit.Circle, new Color(0, 0, 0, 0), true);
@@ -127,8 +129,21 @@ namespace DeepSeaLantern
             fishRt = fishImg.rectTransform; UIKit.TopLeft(fishRt, new Vector2(.5f, .5f)); fishRt.sizeDelta = new Vector2(96, 48);
             var fb = fishImg.gameObject.AddComponent<Button>(); fb.transition = Selectable.Transition.None;
             fb.onClick.AddListener(() => { if (fish != null) gc.OnFishClick(new Vector2(fishRt.anchoredPosition.x, -fishRt.anchoredPosition.y)); });
-            var fglow = Img(fishRt, UIKit.Glow, Pal.A(Pal.Gold, .55f)); fglow.rectTransform.sizeDelta = new Vector2(150, 90); fglow.transform.SetAsFirstSibling();
+            var fglow = Glow(fishRt, Pal.A(Pal.Gold, .55f)); fglow.rectTransform.sizeDelta = new Vector2(150, 90); fglow.transform.SetAsFirstSibling();
             fishImg.gameObject.SetActive(false);
+        }
+
+        const float VIG_MIN = .35f, VIG_MAX = .8f;
+        static Texture2D VignetteTex()
+        {
+            const int n = 128;
+            return UIKit.Tex(n, n, (x, y) =>
+            {
+                float dx = (x + .5f) / n * 2 - 1, dy = (y + .5f) / n * 2 - 1;
+                float d = Mathf.Sqrt(dx * dx + dy * dy) / 1.4142f;          // 0 = 中心、1 = 角
+                float a = Mathf.Clamp01((d - .32f) / .68f); a = a * a * (3 - 2 * a); // smoothstep
+                return new Color(1, 1, 1, a);
+            });
         }
 
         /// <summary>パネルのアイコン用の絵</summary>
@@ -151,6 +166,27 @@ namespace DeepSeaLantern
             var im = UIKit.Img(p, "img", sp, c); im.rectTransform.anchorMin = im.rectTransform.anchorMax = new Vector2(0, 1);
             im.type = Image.Type.Simple; return im;
         }
+        // ---------- 加算合成（光が重なるほど明るくなる） ----------
+        static Material addMat; static bool addTried;
+        /// <summary>Resources の加算シェーダーで作ったマテリアル。使えない環境では null（ふつうの半透明で描く）</summary>
+        public static Material Additive
+        {
+            get
+            {
+                if (!addTried)
+                {
+                    addTried = true;
+                    var sh = Resources.Load<Shader>("DeepSeaLanternUIAdditive");
+                    if (sh != null && sh.isSupported) addMat = new Material(sh) { name = "DeepSeaLantern UI Additive" };
+                    else Debug.Log("深海ランタン: 加算シェーダーが使えないので、ふつうの半透明で光を描きます");
+                }
+                return addMat;
+            }
+        }
+        static Image Add(Image im) { if (Additive != null) im.material = Additive; return im; }
+        /// <summary>光の点（Glow スプライト・加算合成）</summary>
+        static Image Glow(Transform p, Color c) { return Add(Img(p, UIKit.Glow, c)); }
+
         static RawImage Raw(Transform p, Texture t)
         {
             var r = UIKit.RT("raw", p).gameObject.AddComponent<RawImage>(); r.texture = t; r.raycastTarget = false;
@@ -198,7 +234,7 @@ namespace DeepSeaLantern
             foreach (var s in snow) Destroy(s.im.gameObject);
             snow.Clear();
             int n = Mathf.RoundToInt(Mathf.Min(90, W * H / 9000));
-            for (int k = 0; k < n; k++) snow.Add(new Snow { x = Rnd() * W, y = Rnd() * H, r = .6f + Rnd() * 1.6f, v = 4 + Rnd() * 10, ph = Rnd() * 9, im = Img(Lsnow, UIKit.Glow, Pal.Hex("#bfe9f0")) });
+            for (int k = 0; k < n; k++) snow.Add(new Snow { x = Rnd() * W, y = Rnd() * H, r = .6f + Rnd() * 1.6f, v = 4 + Rnd() * 10, ph = Rnd() * 9, im = Glow(Lsnow, Pal.Hex("#bfe9f0")) });
             visKey = "";
         }
         float lastW, lastH;
@@ -257,23 +293,23 @@ namespace DeepSeaLantern
             RectTransform layer = a.i == 9 ? Lheart : a.i == 11 ? Leye : a.i == 10 ? Lstar : a.i == 8 ? Lwhale : (a.i >= 5 && a.i <= 7) ? Lstatic : Lswim;
             a.node = UIKit.RT("a" + a.i, layer); Pos(a.node, a.x, a.y); a.node.sizeDelta = Vector2.zero;
             CreatureArt ca = a.i == 5 ? CoralArt(a.seed * 1000 + a.hue) : art[a.i];
-            if (a.i == 9) a.g1 = Img(a.node, UIKit.Glow, Pal.Hex("#ff6b7a"));
-            if (a.i == 10) a.g1 = Img(a.node, UIKit.Glow, Pal.Hex("#fff7a8"));
-            if (a.i == 11) a.g1 = Img(a.node, UIKit.Glow, Pal.Hex("#b6fff0"));
+            if (a.i == 9) a.g1 = Glow(a.node, Pal.Hex("#ff6b7a"));
+            if (a.i == 10) a.g1 = Glow(a.node, Pal.Hex("#fff7a8"));
+            if (a.i == 11) a.g1 = Glow(a.node, Pal.Hex("#b6fff0"));
             if (a.i == 7)
             {
-                a.beam = Img(a.node, beamSp, Pal.Hex("#fff3c4"));
+                a.beam = Add(Img(a.node, beamSp, Pal.Hex("#fff3c4")));
                 a.beam.rectTransform.pivot = new Vector2(0, .5f);
             }
             a.body = UIKit.RT("body", a.node); a.body.anchorMin = a.body.anchorMax = new Vector2(.5f, .5f); a.body.sizeDelta = Vector2.zero;
             a.img = ArtImg(a.body, ca); SetArt(a.img, ca, a.s);
-            if (a.i == 3) { a.g1 = Img(a.body, UIKit.Glow, Pal.Hex("#4f8dff")); }
-            if (a.i == 4) { a.g1 = Img(a.body, UIKit.Glow, Pal.Hex("#ffe28a")); }
+            if (a.i == 3) { a.g1 = Glow(a.body, Pal.Hex("#4f8dff")); }
+            if (a.i == 4) { a.g1 = Glow(a.body, Pal.Hex("#ffe28a")); }
             if (a.i == 6)
             {
-                a.g1 = Img(a.node, UIKit.Glow, Pal.Hex("#ff7a3a"));
+                a.g1 = Glow(a.node, Pal.Hex("#ff7a3a"));
                 a.extra = new List<Image>();
-                for (int k = 0; k < 7; k++) a.extra.Add(Img(a.node, UIKit.Glow, Pal.Hex("#ff9a5a")));
+                for (int k = 0; k < 7; k++) a.extra.Add(Glow(a.node, Pal.Hex("#ff9a5a")));
             }
             if (a.i == 11)
             {
@@ -283,7 +319,7 @@ namespace DeepSeaLantern
                 var ir = ArtImg(mask.transform, eyeArt[2]); SetArt(ir, eyeArt[2], a.s);
                 ir.rectTransform.anchorMin = ir.rectTransform.anchorMax = mask.rectTransform.pivot;
                 a.iris = ir.rectTransform;
-                a.g2 = Img(a.node, UIKit.Glow, Color.white);
+                a.g2 = Glow(a.node, Color.white);
             }
         }
 
@@ -300,14 +336,14 @@ namespace DeepSeaLantern
         void AddPart(float x, float y, float vx, float vy, float max, float r, Color col)
         {
             if (parts.Count >= 320) return;
-            var im = partPool.Count > 0 ? partPool.Pop() : Img(Lpart, UIKit.Glow, Color.white);
+            var im = partPool.Count > 0 ? partPool.Pop() : Glow(Lpart, Color.white);
             im.gameObject.SetActive(true);
             parts.Add(new Part { x = x, y = y, vx = vx, vy = vy, max = max, r = r, col = col, im = im });
         }
         public void AddRing(float r0, float r1, float max, float w, Color col)
         {
             if (!gc.S.set.fx || rings.Count >= 12) return;
-            var im = ringPool.Count > 0 ? ringPool.Pop() : Img(Lring, UIKit.Ring, Color.white);
+            var im = ringPool.Count > 0 ? ringPool.Pop() : Add(Img(Lring, UIKit.Ring, Color.white));
             im.gameObject.SetActive(true);
             rings.Add(new Ring { x = LX, y = LY - LR * .2f, r0 = r0, r1 = r1, max = max, w = w, col = col, im = im });
         }
@@ -402,6 +438,7 @@ namespace DeepSeaLantern
                 lastSkyDepth = (float)dep; Color top, bot; SkyColors(dep, out top, out bot);
                 var px = new Color[64]; for (int k = 0; k < 64; k++) px[k] = Color.Lerp(bot, top, k / 63f);
                 skyTex.SetPixels(px); skyTex.Apply();
+                vignette.color = new Color(0, .01f, .02f, Mathf.Lerp(VIG_MIN, VIG_MAX, Mathf.Clamp01((float)dep / 11000f)));
             }
             bool fz = now < S.fx.f, cf = now < S.fx.c;
 
