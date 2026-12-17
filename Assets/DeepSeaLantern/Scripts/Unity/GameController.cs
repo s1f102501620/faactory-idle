@@ -644,7 +644,7 @@ namespace DeepSeaLantern
             double cur = GameCore.PearlsAt(S), lo = cur == 0 ? 0 : 1e6 * Math.Pow(cur / GameCore.PearlMul(S) / 3, 3), hi = GameCore.NextPearlAt(S);
             UIKit.SetBar(pBar, (float)Math.Max(0, Math.Min(1, (S.life - lo) / (hi - lo))));
             pNext.text = (g > 0 ? "次の真珠まで あと " : "最初の真珠まで あと ") + F(Math.Max(0, hi - S.life)) + " の光（累計）";
-            diveBtn.interactable = g > 0;
+            diveBtn.interactable = g > 0 && !transitioning;
             bool showBd = g > 0 && g >= Math.Max(3, S.pE * 0.75);
             pTip.text = showBd ? C(B("潜りどきです。真珠の効果が大きく伸びます。"), Pal.GoldHex) : S.pE == 0 ? "目安：最初は真珠が3粒たまったころが潜りどき。" : "目安：いま持っている真珠と同じくらい増えるころが潜りどき。";
             SetBadge("abyss", showBd ? "!" : null);
@@ -697,7 +697,7 @@ namespace DeepSeaLantern
             sHave.text = F(GameCore.SandAvail(S)) + " / " + F(S.sE);
             sBonus.text = "光 ×" + F(1 + 0.1 * GameCore.SandEff(S.sE), true) + "、真珠 ×" + F(1 + 0.05 * GameCore.SandEff(S.sE), true);
             sNext.text = g > 0 ? "次の星砂まで あと " + F(Math.Max(0, GameCore.NextSandAt(S) - S.life)) + " の光（累計）" : "星砂は、累計の光が 10垓（海溝の底）に届くと手に入る。あと " + F(Math.Max(0, 1e21 - S.life)) + " の光。";
-            retBtn.interactable = g > 0;
+            retBtn.interactable = g > 0 && !transitioning;
             string sig = string.Join(",", S.cons.OrderBy(x => x)) + "|" + GameCore.SandAvail(S) + "|" + S.lh;
             if (sig != kSig)
             {
@@ -729,15 +729,17 @@ namespace DeepSeaLantern
         }
         void ConfirmReturn()
         {
-            double g = GameCore.SandAt(S); if (g <= 0) return;
+            double g = GameCore.SandAt(S); if (g <= 0 || transitioning) return;
             Modal("還流しますか？",
                 Big("星砂 +" + F(g) + " 粒") + "\n\n光 ×" + F(1 + 0.1 * S.sE, true) + " から " + B("×" + F(1 + 0.1 * (S.sE + g), true)) + " になります。\n\n" +
                 "光・生物・強化・真珠・深度" + (S.cons.Contains("c1") ? "" : "・深淵の記憶") + "を手放して、水面からやり直します。実績・試練・図鑑・星座・星砂は残ります。",
                 new MBtn("やめる"), new MBtn("還流する", "pri", (b, t) =>
                 {
-                    Flash(); sfx.Dive();
+                    if (transitioning) return;
+                    transitioning = true; Flash(); sfx.Dive();
                     StartCoroutine(After(.9f, () =>
                     {
+                        transitioning = false;
                         double got = GameCore.DoReturn(S, now); D = GameCore.Recalc(S);
                         scene.ClearFx(); lastZone = "";
                         upSig = ""; treeSig = ""; chSig = ""; kSig = "";
@@ -782,7 +784,7 @@ namespace DeepSeaLantern
         }
         void ConfirmTrial(string id)
         {
-            Trial c; if (!GameData.CI.TryGetValue(id, out c) || !string.IsNullOrEmpty(S.ch)) return;
+            Trial c; if (!GameData.CI.TryGetValue(id, out c) || !string.IsNullOrEmpty(S.ch) || transitioning) return;
             double g = GameCore.PearlGain(S);
             Modal("試練「" + c.n + "」に挑みますか？",
                 B(c.d) + "\n\n目標：この潜航で光を " + Fc(c.g) + " 集める\n報酬：" + c.r + "\n\n" +
@@ -791,18 +793,23 @@ namespace DeepSeaLantern
         }
         void ConfirmDive()
         {
-            double g = GameCore.PearlGain(S); if (g <= 0) return;
+            double g = GameCore.PearlGain(S); if (g <= 0 || transitioning) return;
             double after = D.pe * GameCore.PearlEff(S.pE + g) * 100, before = D.pe * GameCore.PearlEff(S.pE) * 100;
             Modal("潜航しますか？",
                 Big("真珠 +" + F(g) + " 粒") + "\n\n真珠の効果は 光 +" + F(before) + "% から " + B("+" + F(after) + "%") + " になります。\n\nいまの光・生物・強化は手放します。真珠・実績・深淵の記憶・累計の深度は残ります。" +
                 (!string.IsNullOrEmpty(S.ch) ? "\n\n" + Small("挑戦中の試練は終わります。") : ""),
                 new MBtn("やめる"), new MBtn("潜航する", "pri", (b, t) => DoDive(null)));
         }
+        // 潜航・還流の演出中（0.9秒）は、もう一度潜れないようにする（二重潜航の防止）
+        bool transitioning;
         void DoDive(string chId)
         {
-            Flash(); sfx.Dive();
+            if (transitioning) return;
+            transitioning = true; Flash(); sfx.Dive();
             StartCoroutine(After(.9f, () =>
             {
+                transitioning = false;
+                if (chId == null && GameCore.PearlGain(S) <= 0) return;
                 double g = chId != null ? GameCore.StartCh(S, chId, now) : GameCore.Dive(S, now); D = GameCore.Recalc(S);
                 scene.ClearFx();
                 upSig = ""; treeSig = ""; chSig = "";
