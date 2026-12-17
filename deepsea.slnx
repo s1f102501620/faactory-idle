@@ -1,0 +1,5 @@
+﻿<Solution>
+  <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="DeepSeaLantern.Core.csproj" />
+  <Project Path="DeepSeaLantern.Tests.Editor.csproj" />
+</Solution>
