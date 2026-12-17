@@ -57,7 +57,7 @@ namespace DeepSeaLantern
     // IPointerMoveHandler は Unity 2021.2 以降にしかないので、入っている間は毎フレーム位置を読む
     public class PointerTracker : MonoBehaviour, IPointerExitHandler, IPointerEnterHandler
     {
-        public Vector2? screenPos;
+        [NonSerialized] public Vector2? screenPos;
         bool inside;
         public void OnPointerEnter(PointerEventData e) { inside = true; screenPos = e.position; }
         public void OnPointerExit(PointerEventData e) { inside = false; screenPos = null; }

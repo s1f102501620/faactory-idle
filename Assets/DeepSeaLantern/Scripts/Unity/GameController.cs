@@ -15,8 +15,8 @@ namespace DeepSeaLantern
     public class GameController : MonoBehaviour
     {
         // ---------- state ----------
-        public GameState S;
-        public Derived D;
+        [NonSerialized] public GameState S;
+        [NonSerialized] public Derived D;
         public double now;
         public Sfx sfx;
         public SeaScene scene;

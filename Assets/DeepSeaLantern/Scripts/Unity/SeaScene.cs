@@ -15,7 +15,7 @@ namespace DeepSeaLantern
         public float W = 300, H = 300, LX = 150, LY = 150, LR = 60;
         public float pulse;
         public bool started;
-        public Vector2? pointer;            // 場面の座標（左上原点、y 下向き）
+        [NonSerialized] public Vector2? pointer;            // 場面の座標（左上原点、y 下向き）
 
         // ---------- art ----------
         CreatureArt[] art;     // 0..11（5 = サンゴは種類ごとに作る）
@@ -64,7 +64,7 @@ namespace DeepSeaLantern
 
         // fish
         public class Fish { public float dir, x, y, t, dur; public bool rb; }
-        public Fish fish;
+        [NonSerialized] public Fish fish;
         public Image fishImg; RectTransform fishRt;
 
         float sceneT;
