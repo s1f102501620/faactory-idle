@@ -15,6 +15,7 @@ namespace DeepSeaLantern
     {
         public Camera UICam { get; private set; }
         PostFx postFx;
+        SceneRig rig;
         FxParticles particles;
 
         // HUD
@@ -28,7 +29,9 @@ namespace DeepSeaLantern
         readonly Vector3[] corners = new Vector3[4];
         // ドラフト
         GameObject draftRoot; Text draftTitle, draftSub, rerollTx; Button rerollBtn; RectTransform draftCol, draftCards;
-        bool draftOpen, draftAuto;
+        bool draftOpen, draftAuto, draftClosing;
+        readonly List<RelicCardView> cardViews = new List<RelicCardView>(); readonly List<string> cardIds = new List<string>();
+        GameObject cardPrefab; bool cardPrefabLooked;
 
         static readonly Color CritCol = new Color(1f, .62f, .86f);
 
@@ -39,6 +42,7 @@ namespace DeepSeaLantern
             particles = pgo.AddComponent<FxParticles>();
             particles.cam = UICam; particles.scene = sceneRt; particles.sortingOrder = canvas.sortingOrder + 1;
             particles.Build();
+            if (rig != null) rig.Hit += OnTimelineHit;
 
             var hud = (RectTransform)sceneRt.Find("Hud");
             // 大発光のゲージ
@@ -150,6 +154,13 @@ namespace DeepSeaLantern
         void UpdPostFx(float dt, float t, bool fever)
         {
             shakeAmp *= Mathf.Exp(-dt * 10); caKick *= Mathf.Exp(-dt * 8); flashAmt *= Mathf.Exp(-dt * 6);
+            if (rig != null && SceneRig.UrpActive)
+            {
+                // URP：Volume の重みと値を動かす（ゆれは Cinemachine の Impulse が受け持つ）
+                float bt = .5f + .5f * Mathf.Sin(t * Mathf.PI * 4);
+                rig.Drive(dt, BloomOn, ShakeOn, fever, bt, scene.pulse, Mathf.Clamp01(caKick * 120), Mathf.Clamp01(flashAmt * 2.2f), flashCol);
+                return;
+            }
             if (postFx == null || !postFx.enabled) return;
             sceneRt.GetWorldCorners(corners);
             Vector3 a = UICam.WorldToScreenPoint(corners[0]), b = UICam.WorldToScreenPoint(corners[2]);
@@ -167,7 +178,23 @@ namespace DeepSeaLantern
         }
 
         /// <summary>場面をゆらす（px は 1080p 換算）</summary>
-        void Shake(float px) { shakeAmp = Mathf.Max(shakeAmp, px * Screen.height / 1080f); }
+        void Shake(float px)
+        {
+            if (rig != null && rig.impulse != null)
+            {
+                // Cinemachine の Impulse：1080p の px を世界の単位にして、ばらばらの向きにゆらす
+                if (ShakeOn) rig.Impulse(UnityEngine.Random.insideUnitCircle.normalized * (px * 2 * rig.baseOrtho / 1080f));
+                return;
+            }
+            shakeAmp = Mathf.Max(shakeAmp, px * Screen.height / 1080f);
+        }
+        /// <summary>Timeline の Signal（大発光・潜航の「ドン」）</summary>
+        void OnTimelineHit()
+        {
+            if (scene == null) return;
+            Shake(10); scene.pulse = 1; scene.GoldRing();
+            if (particles != null) particles.Sparks(scene.LX, scene.LY, Pal.Gold, 36, 420, 9, 1f);
+        }
         void FlashFx(Color c, float amount) { flashCol = c; flashAmt = Mathf.Max(flashAmt, amount); }
 
         // ================= logic（0.1 秒ごと） =================
@@ -243,10 +270,12 @@ namespace DeepSeaLantern
             if (particles != null) particles.Sparks(scene.LX, scene.LY, Pal.Hex("#ffd36b"), 60, 480, 10, 1.1f);
             scene.Burst(scene.LX, scene.LY, Pal.Hex("#ff9edb"), 40, 1.8f); scene.AddRing(scene.LR * .8f, scene.LR * 3.2f, 1.3f, 6, Pal.Hex("#ffb3e6"));
             scene.pulse = 1; Shake(12); FlashFx(Color.white, .35f);
+            if (rig != null) { rig.SetFever(true); rig.PlayFeverIntro(); }
         }
         void OnFeverEnd()
         {
             sfx.Fever(false); sfx.FeverEnd();
+            if (rig != null) rig.SetFever(false);
             if (particles != null) particles.Storm(0);
         }
 
@@ -340,9 +369,10 @@ namespace DeepSeaLantern
                 C((S.rg.dr + 1) + " / " + Rogue.DRAFT_AT.Length + " 個目", Pal.GoldHex);
             RebuildCards();
         }
-        void CloseDraft() { draftOpen = false; if (draftRoot != null) draftRoot.SetActive(false); }
+        void CloseDraft() { draftOpen = false; draftClosing = false; if (draftRoot != null) draftRoot.SetActive(false); }
         void RerollDraft()
         {
+            if (draftClosing) return;
             if (Rogue.Reroll(S, Rnd)) { sfx.Draft(); RebuildCards(); } else sfx.No();
         }
 
@@ -356,75 +386,65 @@ namespace DeepSeaLantern
             HorizontalOrVerticalLayoutGroup lg = wide ? (HorizontalOrVerticalLayoutGroup)draftCards.gameObject.AddComponent<HorizontalLayoutGroup>() : draftCards.gameObject.AddComponent<VerticalLayoutGroup>();
             lg.spacing = 22; lg.childAlignment = TextAnchor.MiddleCenter; lg.childControlWidth = true; lg.childControlHeight = true; lg.childForceExpandWidth = !wide; lg.childForceExpandHeight = false;
             draftCol.sizeDelta = new Vector2(wide ? 1100 : 760, 0);
-            var pops = new List<HoverPop>();
+            cardViews.Clear(); cardIds.Clear();
             for (int k = 0; k < S.rg.offer.Count; k++)
             {
                 Relic x; if (!Rogue.RI.TryGetValue(S.rg.offer[k], out x)) continue;
-                pops.Add(Card(draftCards, x, k, wide));
+                cardViews.Add(Card(draftCards, x, k, wide)); cardIds.Add(x.id);
             }
             bool can = S.rg.rerolls < 1;
             rerollTx.text = can ? "引き直す（あと1回）" : "引き直し済み"; rerollBtn.interactable = can;
-            StartCoroutine(CardsIn(pops));
+            for (int k = 0; k < cardViews.Count; k++) { cardViews[k].Hide(); StartCoroutine(Appear(cardViews[k], k * .09f)); }
         }
 
-        HoverPop Card(Transform p, Relic x, int idx, bool wide)
+        /// <summary>カードはプレハブ（Resources/DeepSeaLanternRelicCard）から作る。なければコードで同じ形を組み立てる</summary>
+        RelicCardView Card(Transform p, Relic x, int idx, bool wide)
         {
-            Color rc = Pal.Hex(Rogue.RAR_COL[x.r]); string rh = Rogue.RAR_COL[x.r];
-            var frame = UIKit.Img(p, "Card", UIKit.Round8, rc, true);
-            if (wide) UIKit.LE(frame, 320, 400, 320, 400); else UIKit.LE(frame, -1, 168, -1, 168, 1);
-            if (x.r == 3) frame.gameObject.AddComponent<RainbowTint>();
-            var btn = frame.gameObject.AddComponent<Button>(); btn.targetGraphic = frame; btn.navigation = new Navigation { mode = Navigation.Mode.None };
-            string id = x.id; btn.onClick.AddListener(() => PickRelic(id));
-            var hp = frame.gameObject.AddComponent<HoverPop>(); hp.appear = 0;
-            var inner = UIKit.Img(frame.transform, "Inner", UIKit.Round8, x.r >= 2 ? Pal.Hex("#0b1830") : Pal.Hex("#041c26")); UIKit.Stretch(inner.rectTransform, 3, 3, 3, 3);
-            HorizontalOrVerticalLayoutGroup lg = wide ? (HorizontalOrVerticalLayoutGroup)inner.gameObject.AddComponent<VerticalLayoutGroup>() : inner.gameObject.AddComponent<HorizontalLayoutGroup>();
-            lg.padding = new RectOffset(20, 20, 22, 18); lg.spacing = wide ? 10 : 18; lg.childAlignment = wide ? TextAnchor.UpperCenter : TextAnchor.MiddleLeft;
-            lg.childControlWidth = true; lg.childControlHeight = true; lg.childForceExpandWidth = false; lg.childForceExpandHeight = false; // 印が横に伸びないように
-            // 印
-            var gl = UIKit.Img(inner.transform, "Glyph", UIKit.Circle, Pal.A(rc, .16f)); UIKit.Outline(gl.gameObject, Pal.A(rc, .9f));
-            float gs = wide ? 104 : 92; UIKit.LE(gl, gs, gs, gs, gs, 0, 0); gl.preserveAspect = true;
-            var gt = UIKit.Txt(gl.transform, x.g, wide ? 50 : 44, rc, TextAnchor.MiddleCenter, FontStyle.Bold); UIKit.Stretch(gt.rectTransform);
-            var halo = gl.gameObject.AddComponent<Shadow>(); halo.effectColor = Pal.A(rc, .5f); halo.effectDistance = Vector2.zero;
-            // 文字
-            var tv = UIKit.VList(inner.transform, "Text", 6); UIKit.LE(tv, -1, -1, -1, -1, 1);
-            if (wide) tv.childAlignment = TextAnchor.UpperCenter;
-            var anchor = wide ? TextAnchor.UpperCenter : TextAnchor.UpperLeft;
-            int lv = Rogue.Lv(S, x.id);
-            UIKit.Txt(tv.transform, C(Rogue.RAR_N[x.r], rh) + (S.rg.seen.Contains(x.id) ? "" : "  " + C("NEW", "#ff8a6b")), 16, rc, anchor, FontStyle.Bold);
-            UIKit.Txt(tv.transform, x.n, wide ? 27 : 24, Pal.Ink, anchor, FontStyle.Bold);
-            UIKit.Txt(tv.transform, x.d, 18, Pal.Hex("#cfe6e2"), anchor);
-            UIKit.Txt(tv.transform, (lv > 0 ? "Lv." + lv + " → " + (lv + 1) : "") + (x.max > 1 ? "（最大 Lv." + x.max + "）" : ""), 15, Pal.Mut, anchor);
-            UIKit.Txt(tv.transform, "[" + (idx + 1) + "] で選ぶ", 14, Pal.A(Pal.Mut, .8f), anchor);
-            return hp;
-        }
-
-        IEnumerator CardsIn(List<HoverPop> pops)
-        {
-            for (int k = 0; k < pops.Count; k++)
+            if (!cardPrefabLooked) { cardPrefabLooked = true; cardPrefab = rig != null && rig.relicCardPrefab != null ? rig.relicCardPrefab : Resources.Load<GameObject>(RelicCardView.PREFAB); }
+            RelicCardView v = null;
+            if (cardPrefab != null)
             {
-                var hp = pops[k]; float delay = k * .09f;
-                StartCoroutine(Appear(hp, delay));
+                var go = Instantiate(cardPrefab, p, false); go.name = "RelicCard";
+                v = go.GetComponent<RelicCardView>(); if (v == null) Destroy(go);
             }
-            yield break;
+            if (v == null) v = RelicCardView.Build(p);
+            v.SetWide(wide);
+            string id = x.id;
+            v.Bind(x, Rogue.Lv(S, x.id), S.rg.seen.Contains(x.id), idx, () => PickRelic(id));
+            return v;
         }
-        IEnumerator Appear(HoverPop hp, float delay)
+
+        IEnumerator Appear(RelicCardView v, float delay)
         {
             if (delay > 0) yield return new WaitForSecondsRealtime(delay);
-            var cg = hp.GetComponent<CanvasGroup>(); if (cg == null) cg = hp.gameObject.AddComponent<CanvasGroup>();
+            if (v == null) yield break;
+            if (v.Animated) { v.Show(); yield break; } // 出方は Animator の Appear が受け持つ
+            // Animator がないとき：コードで弾ませる
+            var rt = v.transform;
             for (float t = 0; t < .4f; t += Time.unscaledDeltaTime)
             {
-                if (hp == null) yield break;
-                hp.appear = t / .4f; cg.alpha = Mathf.Clamp01(t / .2f); yield return null;
+                if (v == null) yield break;
+                v.group.alpha = Mathf.Clamp01(t / .2f); rt.localScale = Vector3.one * Mathf.LerpUnclamped(.6f, 1f, SeaScene.EaseOutBack(t / .4f)); yield return null;
             }
-            if (hp == null) yield break;
-            hp.appear = 1; cg.alpha = 1;
+            if (v == null) yield break;
+            v.group.alpha = 1; rt.localScale = Vector3.one;
         }
 
         void PickRelic(string id)
         {
-            if (!draftOpen) return;
+            if (!draftOpen || draftClosing) return;
             var x = Rogue.Take(S, id); if (x == null) return;
-            D = GameCore.Recalc(S); CloseDraft();
+            D = GameCore.Recalc(S);
+            // 選んだカードは光って消え、ほかは沈む（Animator の Pick / Dismiss）。終わってから閉じる
+            bool anim = false;
+            for (int k = 0; k < cardViews.Count; k++)
+            {
+                var v = cardViews[k]; if (v == null) continue;
+                if (cardIds[k] == id) v.Pick(); else v.Dismiss();
+                anim |= v.Animated;
+            }
+            if (anim) { draftClosing = true; StartCoroutine(After(.42f, () => { if (draftClosing) CloseDraft(); })); }
+            else CloseDraft();
             Color rc = Pal.Hex(Rogue.RAR_COL[x.r]);
             sfx.Pick(x.r); scene.GoldRing(); scene.pulse = 1;
             scene.Burst(scene.LX, scene.LY, rc, 30 + x.r * 15, 1.4f);
@@ -436,6 +456,7 @@ namespace DeepSeaLantern
 
         void DraftKeys()
         {
+            if (draftClosing) return;
             if (S.rg.offer.Count == 0) { CloseDraft(); return; }
             if (KeyDown(KeyCode.Escape)) { CloseDraft(); return; }
             if (KeyDown(KeyCode.R)) { RerollDraft(); return; }
@@ -510,7 +531,7 @@ namespace DeepSeaLantern
         Text optBloomT, optShakeT;
         void BuildDopaSettings(Transform p)
         {
-            if (postFx != null && postFx.Supported)
+            if ((postFx != null && postFx.Supported) || (rig != null && SceneRig.UrpActive))
             {
                 CheckBtn(p, "", () => { BloomOn = !BloomOn; SyncSettings(); }, out optBloomT);
                 CheckBtn(p, "", () => { ShakeOn = !ShakeOn; SyncSettings(); if (ShakeOn) Shake(8); }, out optShakeT);
@@ -530,23 +551,9 @@ namespace DeepSeaLantern
             wasFever = Rogue.InFever(S, now);
             if (wasFever) { feverTotal = Math.Max(1, Rogue.FeverLeft(S, now)); sfx.Fever(true); }
             else sfx.Fever(false);
+            if (rig != null) rig.SetFever(wasFever);
             if (scene != null) scene.HideRare();
             if (particles != null) particles.Clear();
-        }
-    }
-
-    /// <summary>カーソルを乗せるとふわっと大きくなる。appear（0→1）で出てくるときの弾みもつける</summary>
-    public class HoverPop : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
-    {
-        public float hoverScale = 1.06f, appear = 1;
-        float target = 1, cur = 1;
-        public void OnPointerEnter(PointerEventData e) { target = hoverScale; }
-        public void OnPointerExit(PointerEventData e) { target = 1; }
-        void OnDisable() { target = 1; cur = 1; }
-        void Update()
-        {
-            cur = Mathf.Lerp(cur, target, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 14));
-            transform.localScale = Vector3.one * cur * Mathf.LerpUnclamped(.6f, 1f, SeaScene.EaseOutBack(Mathf.Clamp01(appear)));
         }
     }
 }

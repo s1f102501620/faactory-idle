@@ -122,7 +122,9 @@ namespace DeepSeaLantern
 
         void SetupCameraAndEvents()
         {
-            var cam = Camera.main;
+            // セットアップしたシーン（Scenes/DeepSea.unity）なら、そこに置いたカメラと演出の仕掛けを使う
+            rig = Find<SceneRig>();
+            var cam = rig != null && rig.cam != null ? rig.cam : Camera.main;
             if (cam == null)
             {
                 var cgo = new GameObject("Main Camera"); cgo.tag = "MainCamera";
@@ -130,10 +132,12 @@ namespace DeepSeaLantern
                 cgo.transform.position = new Vector3(0, 0, -10);
             }
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Pal.Bg;
-            cam.orthographic = true; cam.orthographicSize = 5; cam.nearClipPlane = .1f; cam.farClipPlane = 100;
-            cam.transform.position = new Vector3(0, 0, -10); cam.transform.rotation = Quaternion.identity;
+            cam.orthographic = true; cam.nearClipPlane = .1f; cam.farClipPlane = 100;
+            if (rig == null) { cam.orthographicSize = 5; cam.transform.position = new Vector3(0, 0, -10); cam.transform.rotation = Quaternion.identity; } // 仕掛けがあれば Cinemachine が動かす
             UICam = cam;
-            postFx = cam.GetComponent<PostFx>(); if (postFx == null) postFx = cam.gameObject.AddComponent<PostFx>();
+            if (rig != null) rig.Init();
+            // URP では Volume がポストプロセスを受け持つ。Built-in のときだけ自前の PostFx を使う
+            if (!SceneRig.UrpActive) { postFx = cam.GetComponent<PostFx>(); if (postFx == null) postFx = cam.gameObject.AddComponent<PostFx>(); }
             if (Find<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
             if (Find<EventSystem>() == null)
             {
@@ -155,6 +159,8 @@ namespace DeepSeaLantern
             cs.referenceResolution = new Vector2(1920, 1080); cs.matchWidthOrHeight = .5f;
             cgo.AddComponent<GraphicRaycaster>();
             canvasRt = (RectTransform)cgo.transform;
+            // 仕掛けがあるときは場面を世界に置いて、Cinemachine の寄り・傾き・ゆれが効くようにする
+            if (rig != null) { var fit = cgo.AddComponent<WorldCanvasFit>(); fit.baseOrtho = rig.baseOrtho; fit.Fit(); }
             var ogo = new GameObject("Overlay", typeof(RectTransform)); ogo.layer = 5; ogo.transform.SetParent(transform, false);
             overlay = ogo.AddComponent<Canvas>(); overlay.renderMode = RenderMode.ScreenSpaceOverlay; overlay.sortingOrder = 20;
             var ocs = ogo.AddComponent<CanvasScaler>(); ocs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -770,7 +776,7 @@ namespace DeepSeaLantern
                 new MBtn("やめる"), new MBtn("還流する", "pri", (b, t) =>
                 {
                     if (transitioning) return;
-                    transitioning = true; Flash(); sfx.Dive();
+                    transitioning = true; DiveFx(); sfx.Dive();
                     StartCoroutine(After(.9f, () =>
                     {
                         transitioning = false;
@@ -839,7 +845,7 @@ namespace DeepSeaLantern
         void DoDive(string chId)
         {
             if (transitioning) return;
-            transitioning = true; Flash(); sfx.Dive();
+            transitioning = true; DiveFx(); sfx.Dive();
             StartCoroutine(After(.9f, () =>
             {
                 transitioning = false;
@@ -1665,6 +1671,8 @@ namespace DeepSeaLantern
             toasts.Remove(go); if (go != null) Destroy(go);
         }
         void Flash() { StopCoroutine("FlashAnim"); StartCoroutine("FlashAnim"); }
+        /// <summary>潜航・還流の演出。シーンに Timeline があればカメラが沈むカットシーン、なければ白い光</summary>
+        void DiveFx() { if (rig == null || !rig.PlayDive()) Flash(); }
         IEnumerator FlashAnim()
         {
             flashImg.gameObject.SetActive(true); flashImg.transform.SetAsLastSibling();
