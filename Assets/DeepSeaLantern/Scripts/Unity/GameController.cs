@@ -1002,7 +1002,7 @@ namespace DeepSeaLantern
 
         // ---------- settings ----------
         readonly Dictionary<string, Button> fmtBtn = new Dictionary<string, Button>();
-        Text optSndT, optBgmT, optFxT, savedAt, impMsg, copyT; Slider volSlider;
+        Text optSndT, optBgmT, optFxT, optMuteBgT, optFullT, savedAt, impMsg, copyT; Slider volSlider;
         Transform skinBox; string skinSig = "";
         InputField expField, impField;
 
@@ -1059,11 +1059,17 @@ namespace DeepSeaLantern
             var vr = Row(b2.transform, 12); UIKit.LE(UIKit.Txt(vr.transform, "音量", 18, Pal.Ink, TextAnchor.MiddleLeft), 60, -1, 60);
             volSlider = UIKit.MakeSlider(vr.transform, (float)S_volDefault(), v => { if (S != null) { S.set.vol = Math.Round(v * 20) / 20; SyncSfx(); } });
             CheckBtn(b2.transform, "", () => { S.set.fx = !S.set.fx; SyncSettings(); }, out optFxT);
+            CheckBtn(b2.transform, "", () => { MuteInBackground = !MuteInBackground; SyncSettings(); }, out optMuteBgT);
+            if (!Application.isMobilePlatform) CheckBtn(b2.transform, "", ToggleFullscreen, out optFullT);
             var b3 = Box(p, Pal.A(Color.white, .02f)); H3(b3.transform, "ランタンの色");
             skinBox = UIKit.VList(b3.transform, "Skins", 6).transform;
             var b4 = Box(p, Pal.A(Color.white, .02f)); H3(b4.transform, "セーブ");
             SmallT(b4.transform, "この端末に自動で保存されます（" + Mathf.RoundToInt(autosaveSec) + "秒ごと）。別の端末やブラウザ版へ移すときは書き出しを使ってください。ブラウザ版で書き出した文字列も読み込めます。");
-            var sr = Row(b4.transform, 10); SmallBtn(sr.transform, "いま保存する", () => Save()); savedAt = SmallT(sr.transform, "");
+            var sr = Row(b4.transform, 10); SmallBtn(sr.transform, "いま保存する", () => Save());
+#if UNITY_STANDALONE || UNITY_EDITOR
+            SmallBtn(sr.transform, "保存先を開く", () => Application.OpenURL("file:///" + Application.persistentDataPath.Replace('\\', '/')));
+#endif
+            savedAt = SmallT(sr.transform, "");
             SmallT(b4.transform, "書き出し");
             expField = MakeInput(b4.transform, "", true, 90);
             var er = Row(b4.transform, 10);
@@ -1098,6 +1104,8 @@ namespace DeepSeaLantern
             optBgmT.text = (S.set.bgm ? "■ " : "□ ") + "環境音（海のざわめきと鐘の音）";
             optBgmT.color = S.set.snd ? Pal.Ink : Pal.Mut;
             optFxT.text = (S.set.fx ? "■ " : "□ ") + "光の粒と数字の演出";
+            optMuteBgT.text = (MuteInBackground ? "■ " : "□ ") + "ほかのウィンドウを見ているときは音を消す";
+            if (optFullT != null) optFullT.text = (!IsWindowed ? "■ " : "□ ") + "フルスクリーン（F11）";
             volSlider.SetValueWithoutNotify((float)S.set.vol); volSlider.interactable = S.set.snd;
             sndTx.text = S.set.snd ? "♪" : "×"; sndTx.color = S.set.snd ? Pal.Glow : Pal.Mut;
             SyncSfx();
@@ -1219,7 +1227,7 @@ namespace DeepSeaLantern
             UpdHud();
             string tab = string.IsNullOrEmpty(S.set.tab) ? "life" : S.set.tab;
             if (tab == "life" || force) { UpdProducers(); UpdReq(); }
-            if (tab == "set" || force) UpdSkins();
+            if (tab == "set" || force) { UpdSkins(); if (optFullT != null) optFullT.text = (!IsWindowed ? "■ " : "□ ") + "フルスクリーン（F11）"; }
             UpdUpgrades(force && tab == "up");
             UpdAbyss(tab == "abyss" || force);
             if (tab == "ach") UpdAch(force);
@@ -1267,6 +1275,7 @@ namespace DeepSeaLantern
             logicAcc += Time.unscaledDeltaTime;
             if (logicAcc >= logicTickSec) { logicAcc = 0; Logic(); }
             if (sfx != null) sfx.SetDepth(GameCore.Depth(S.life));
+            DropButtonSelection();
             HandleKeys();
         }
 
@@ -1387,13 +1396,27 @@ namespace DeepSeaLantern
             if (t - lastSaveMs > autosaveSec * 1000) { lastSaveMs = t; Save(); }
         }
 
+        /// <summary>
+        /// uGUI は押したボタンを「選択中」のまま残すので、初期設定では Space / Enter（決定）で
+        /// 同じボタンがもう一度押されてしまう（生物の購入や「すべてのデータを消す」など）。入力欄以外は選択を外す。
+        /// </summary>
+        void DropButtonSelection()
+        {
+            var es = EventSystem.current; if (es == null) return;
+            var sel = es.currentSelectedGameObject;
+            if (sel != null && sel.GetComponent<InputField>() == null) es.SetSelectedGameObject(null);
+        }
+
         void HandleKeys()
         {
-            bool esc = false; int k = -1;
+            bool esc = false, space = false, tab = false, shift = false, buyAll = false, mute = false, help = false, full = false; int k = -1;
 #if ENABLE_LEGACY_INPUT_MANAGER
             esc = Input.GetKeyDown(KeyCode.Escape);
             KeyCode[] keys = { KeyCode.Alpha1, KeyCode.Alpha2, KeyCode.Alpha3, KeyCode.Alpha4, KeyCode.Alpha5, KeyCode.Alpha6, KeyCode.Alpha7, KeyCode.Alpha8, KeyCode.Alpha9, KeyCode.Alpha0, KeyCode.Minus, KeyCode.Equals };
             for (int i = 0; i < keys.Length; i++) if (Input.GetKeyDown(keys[i])) { k = i; break; }
+            space = Input.GetKeyDown(KeyCode.Space); tab = Input.GetKeyDown(KeyCode.Tab); buyAll = Input.GetKeyDown(KeyCode.B); mute = Input.GetKeyDown(KeyCode.M);
+            help = Input.GetKeyDown(KeyCode.F1); full = Input.GetKeyDown(KeyCode.F11);
+            shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             bool mod = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt) || Input.GetKey(KeyCode.LeftCommand);
 #elif ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current; bool mod = false;
@@ -1402,16 +1425,52 @@ namespace DeepSeaLantern
                 esc = kb.escapeKey.wasPressedThisFrame;
                 UnityEngine.InputSystem.Controls.KeyControl[] keys = { kb.digit1Key, kb.digit2Key, kb.digit3Key, kb.digit4Key, kb.digit5Key, kb.digit6Key, kb.digit7Key, kb.digit8Key, kb.digit9Key, kb.digit0Key, kb.minusKey, kb.equalsKey };
                 for (int i = 0; i < keys.Length; i++) if (keys[i].wasPressedThisFrame) { k = i; break; }
+                space = kb.spaceKey.wasPressedThisFrame; tab = kb.tabKey.wasPressedThisFrame; buyAll = kb.bKey.wasPressedThisFrame; mute = kb.mKey.wasPressedThisFrame;
+                help = kb.f1Key.wasPressedThisFrame; full = kb.f11Key.wasPressedThisFrame;
+                shift = kb.shiftKey.isPressed;
                 mod = kb.ctrlKey.isPressed || kb.altKey.isPressed;
             }
 #else
             bool mod = false;
 #endif
             if (esc && modalOpen) { CloseModal(); return; }
-            if (k < 0 || mod || modalOpen) return;
+            if (full) { ToggleFullscreen(); return; }
+            if (mod || modalOpen) return;
             var sel = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             if (sel != null && sel.GetComponent<InputField>() != null) return;
-            if (prow[k].go.activeSelf && Unlocked(k)) ClickProducer(k);
+            if (help) { ShowHelp(); return; }
+            if (space) { DoClick(scene.LX, scene.LY - scene.LR * .2f); return; }
+            if (tab)
+            {
+                int cur = Array.IndexOf(TABS, string.IsNullOrEmpty(S.set.tab) ? "life" : S.set.tab);
+                SetTab(TABS[((cur < 0 ? 0 : cur) + (shift ? TABS.Length - 1 : 1)) % TABS.Length]);
+                return;
+            }
+            if (buyAll) { if (BuyAllUps(false) == 0) sfx.No(); return; }
+            if (mute) { ToggleSound(); return; }
+            if (k >= 0 && prow[k].go.activeSelf && Unlocked(k)) ClickProducer(k);
+        }
+
+        // ================= window & background =================
+        const string PREF_MUTE_BG = "DeepSeaLantern.muteInBackground";
+        bool MuteInBackground { get { return PlayerPrefs.GetInt(PREF_MUTE_BG, 1) == 1; } set { PlayerPrefs.SetInt(PREF_MUTE_BG, value ? 1 : 0); PlayerPrefs.Save(); } }
+        int baseVSync = -1;
+        static bool IsWindowed { get { return Screen.fullScreenMode == FullScreenMode.Windowed; } }
+        void ToggleFullscreen()
+        {
+            if (Application.isMobilePlatform) return;
+            var r = Screen.currentResolution;
+            if (IsWindowed) Screen.SetResolution(r.width, r.height, FullScreenMode.FullScreenWindow);
+            else Screen.SetResolution(Mathf.RoundToInt(r.width * .75f), Mathf.RoundToInt(r.height * .75f), FullScreenMode.Windowed);
+            if (optFullT != null) optFullT.text = (IsWindowed ? "■ " : "□ ") + "フルスクリーン（F11）"; // 切り替えは次のフレームで反映されるので、先に表示だけ変える
+        }
+        /// <summary>裏に回ったら描画を落とし、必要なら音を消す。光の計算は実時間なので進み具合は変わらない</summary>
+        void ApplyFocus(bool focus)
+        {
+            if (baseVSync < 0) baseVSync = QualitySettings.vSyncCount;
+            if (focus) { QualitySettings.vSyncCount = baseVSync; Application.targetFrameRate = activeFps; }
+            else { QualitySettings.vSyncCount = 0; Application.targetFrameRate = backgroundFps; }
+            AudioListener.volume = !focus && MuteInBackground ? 0f : 1f;
         }
 
         // ================= save =================
@@ -1491,7 +1550,7 @@ namespace DeepSeaLantern
             return null;
         }
         void OnApplicationPause(bool paused) { if (paused && started) Save(); }
-        void OnApplicationFocus(bool focus) { if (!focus && started) Save(); }
+        void OnApplicationFocus(bool focus) { if (!focus && started) Save(); ApplyFocus(focus); }
         void OnApplicationQuit() { if (started) Save(); }
 
         // ================= help =================
@@ -1506,7 +1565,7 @@ namespace DeepSeaLantern
                 Item(6, "依頼", "1回潜ると、ときどき依頼が届く。果たすと光のお礼がもらえる。") +
                 Item(7, "試練と海溝の底", "5回潜ると試練が開く。目指すは深度 10,994 m。") +
                 Item(8, "還流", "海溝の底に着くと開く。海ごと光を還して星砂を集め、星座を結ぶ。余った星砂は星の灯台に。") +
-                Small("キーボードでは数字キー 1〜0、-、= で上から順に生き物を迎えられます。") + "\n" +
+                Small("キーボード：Space でランタンに触れる ／ 1〜0、-、= で上から順に生き物を迎える ／ B で強化をまとめ買い ／ Tab でタブ切り替え ／ M で音のオン・オフ ／ F1 でこの画面 ／ F11 でフルスクリーン ／ Esc で閉じる") + "\n" +
                 Small("閉じていても光はたまります。進み具合はこの端末に自動で保存されます。"),
                 new MBtn("とじる", "pri"));
         }

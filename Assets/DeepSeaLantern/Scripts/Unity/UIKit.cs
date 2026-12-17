@@ -213,6 +213,7 @@ namespace DeepSeaLantern
         {
             var im = Img(parent, "Button", Round8, bg ?? Pal.Panel2, true);
             var b = im.gameObject.AddComponent<Button>();
+            b.navigation = new Navigation { mode = Navigation.Mode.None }; // キーボードの矢印で見えない選択が動かないように
             var cb = b.colors; cb.normalColor = Color.white; cb.highlightedColor = new Color(1.15f, 1.15f, 1.15f); cb.pressedColor = new Color(.85f, .85f, .85f); cb.disabledColor = new Color(1, 1, 1, .45f); cb.fadeDuration = .06f; b.colors = cb;
             Outline(im.gameObject, Pal.Line2);
             text = Txt(im.transform, label, size, Pal.Ink, TextAnchor.MiddleCenter, FontStyle.Bold);
