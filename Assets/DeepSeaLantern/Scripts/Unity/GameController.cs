@@ -86,8 +86,8 @@ namespace DeepSeaLantern
             BuildUI();
 
             now = GameState.NowMs();
-            GameState saved = null;
-            try { if (File.Exists(SavePath)) saved = SaveCodec.FromJson(File.ReadAllText(SavePath), now); } catch (Exception e) { Debug.LogWarning("深海ランタン: セーブを読めませんでした " + e.Message); }
+            string loadNotice;
+            GameState saved = LoadSave(now, out loadNotice);
             bool fresh = saved == null;
             S = saved != null ? GameCore.FixState(saved, now) : GameCore.NewState(now);
             if (fresh) StartCoroutine(ShowIntro());
@@ -101,6 +101,7 @@ namespace DeepSeaLantern
                     Small("留守中は効率 " + Math.Round(D.offEff * 100) + "%、最大 " + Fc(D.offCap / 3600) + "時間ぶん" + (r.capped ? "（上限に届きました）" : "") + "。深淵の記憶で伸ばせます。"),
                     new MBtn("つづける", "pri"));
             }
+            if (loadNotice != null) Modal("セーブについて", loadNotice, new MBtn("わかった", "pri"));
             if (now > S.nextGold + 60000) S.nextGold = now + 20000;
             S.last = now;
             lastSaveMs = now; nextTickMs = now + 20000;
@@ -1402,13 +1403,60 @@ namespace DeepSeaLantern
             try
             {
                 S.last = GameState.NowMs();
-                string tmp = SavePath + ".tmp";
+                string tmp = SavePath + ".tmp", bak = SavePath + ".bak";
                 File.WriteAllText(tmp, SaveCodec.ToJson(S));
-                if (File.Exists(SavePath)) File.Delete(SavePath);
-                File.Move(tmp, SavePath);
+                if (!File.Exists(SavePath)) File.Move(tmp, SavePath);
+                else
+                {
+                    // 本体を消してから移すと、そのあいだに落ちたときにセーブがなくなる。
+                    // File.Replace で入れ替え、前回の分は .bak に残す（使えない環境では同じことを手で行う）。
+                    try { File.Replace(tmp, SavePath, bak, true); }
+                    catch (Exception)
+                    {
+                        File.Copy(SavePath, bak, true);
+                        File.Delete(SavePath);
+                        File.Move(tmp, SavePath);
+                    }
+                }
                 if (savedAt != null) savedAt.text = "保存しました（" + DateTime.Now.ToString("HH:mm:ss") + "）";
             }
             catch (Exception e) { Debug.LogWarning("深海ランタン: 保存できませんでした " + e.Message); }
+        }
+        /// <summary>
+        /// 本体 → .bak（ひとつ前）→ .tmp（書きかけ）の順に読む。本体が読めなかったときは、
+        /// 自動保存で上書きされる前に *.corrupt-日時 として残し、notice で知らせる。
+        /// </summary>
+        GameState LoadSave(double nowMs, out string notice)
+        {
+            notice = null;
+            bool mainBroken = false; string keptAs = null;
+            string[] paths = { SavePath, SavePath + ".bak", SavePath + ".tmp" };
+            foreach (var p in paths)
+            {
+                if (!File.Exists(p)) continue;
+                try
+                {
+                    var st = SaveCodec.FromJson(File.ReadAllText(p), nowMs);
+                    if (st != null)
+                    {
+                        if (p != SavePath)
+                            notice = (mainBroken ? "セーブファイルが壊れていたので、" : "セーブファイルが見つからなかったので、") +
+                                "ひとつ前に保存した内容から再開しました。" + (keptAs != null ? "\n\n" + Small("壊れていたファイルは " + keptAs + " として残してあります。") : "");
+                        return st;
+                    }
+                }
+                catch (Exception e) { Debug.LogWarning("深海ランタン: セーブを読めませんでした（" + Path.GetFileName(p) + "） " + e.Message); }
+                if (p == SavePath)
+                {
+                    mainBroken = true;
+                    try { keptAs = Path.GetFileName(SavePath) + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"); File.Copy(SavePath, Path.Combine(Application.persistentDataPath, keptAs), true); }
+                    catch (Exception e) { keptAs = null; Debug.LogWarning("深海ランタン: 壊れたセーブを残せませんでした " + e.Message); }
+                }
+            }
+            if (mainBroken)
+                notice = "セーブファイルを読めなかったので、新しく始めました。" +
+                    (keptAs != null ? "\n\n" + Small("元のファイルは " + keptAs + " として残してあります（設定タブの「保存先を開く」から見られます）。") : "");
+            return null;
         }
         void OnApplicationPause(bool paused) { if (paused && started) Save(); }
         void OnApplicationFocus(bool focus) { if (!focus && started) Save(); }
