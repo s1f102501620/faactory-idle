@@ -66,6 +66,7 @@ namespace DeepSeaLantern.Core
             if (S.dlog == null) S.dlog = new List<DiveLog>();
             if (S.t0 == 0) S.t0 = now;
             if (S.tRun == 0) S.tRun = now;
+            Rogue.Fix(S, now);
             return S;
         }
 
@@ -113,6 +114,11 @@ namespace DeepSeaLantern.Core
             if (cd.Contains("k2")) gm *= 2;
             if (tr.Contains("t15")) { gf *= 1.25; gp *= 3; }
             if (cd.Contains("k5")) ab *= 1.5;
+            // 遺物（この潜航だけの力）
+            var rm = Rogue.Mods(S);
+            for (int i = 0; i < pm.Length && i < rm.sp.Length; i++) pm[i] *= rm.sp[i];
+            cm *= rm.clickM; cp += rm.cp; gf *= rm.goldM;
+            if (rm.curse) { cm = 0; cp = 0; }
             if (ch == "k2") { cm = 0; cp = 0; }
             foreach (var s in syn)
             {
@@ -125,7 +131,7 @@ namespace DeepSeaLantern.Core
             double pe = (tr.Contains("t8") ? 0.06 : 0.04) + (tr.Contains("t19") ? 0.02 : 0) + (cd.Contains("k3") ? 0.02 : 0);
             double pearlM = ch == "k3" ? 1 : 1 + pe * PearlEff(S.pE);
             double sandM = (1 + 0.1 * SandEff(sE)) * (cs.Contains("c5") ? 3 : 1) * Math.Pow(1.25, S.lh);
-            double G = gm * achM * pearlM * sandM;
+            double G = gm * achM * pearlM * sandM * rm.lpsM;
             var each = new double[P.Count]; var contrib = new double[P.Count]; double lps = 0;
             for (int i = 0; i < P.Count; i++)
             {
@@ -137,7 +143,8 @@ namespace DeepSeaLantern.Core
             {
                 pm = pm, each = each, contrib = contrib, lps = lps, cm = cm, cp = cp, G = G, gm = gm, achM = achM, pearlM = pearlM,
                 pe = pe, ab = ab, gf = gf, gd = gd, gp = gp, total = total, nA = nA, swv = swv, ch = ch, sandM = sandM,
-                costM = (tr.Contains("t5") ? 0.9 : 1) * (tr.Contains("t21") ? 0.85 : 1) * (cd.Contains("k1") ? 0.9 : 1),
+                costM = (tr.Contains("t5") ? 0.9 : 1) * (tr.Contains("t21") ? 0.85 : 1) * (cd.Contains("k1") ? 0.9 : 1) * rm.costM,
+                rm = rm,
                 upM = tr.Contains("t12") ? 0.75 : 1,
                 R = ch == "k6" ? 1.22 : cd.Contains("k6") ? 1.14 : GameData.R,
                 cap = ch == "k1" ? 10 : double.PositiveInfinity,
@@ -147,10 +154,10 @@ namespace DeepSeaLantern.Core
         }
 
         public static double Frenzy(GameState S, double now) { return now < S.fx.f ? S.fx.fm : 1; }
-        public static double LpsNow(GameState S, Derived D, double now) { return D.lps * Frenzy(S, now); }
+        public static double LpsNow(GameState S, Derived D, double now) { return D.lps * Frenzy(S, now) * Rogue.LpsMul(S, D, now); }
         public static double ClickVal(GameState S, Derived D, double now)
         {
-            double v = D.cm * D.G + D.cp * LpsNow(S, D, now);
+            double v = D.cm * D.G * Rogue.ClickMul(S, now) + D.cp * LpsNow(S, D, now);
             if (now < S.fx.c) v *= 77;
             return v;
         }
@@ -197,7 +204,7 @@ namespace DeepSeaLantern.Core
         }
         public static double Tick(GameState S, Derived D, double dt, double now)
         {
-            double g = LpsNow(S, D, now) * dt, fz = Frenzy(S, now) * dt;
+            double g = LpsNow(S, D, now) * dt, fz = Frenzy(S, now) * Rogue.LpsMul(S, D, now) * dt;
             S.lux += g; S.run += g; S.life += g; S.play += dt;
             for (int i = 0; i < P.Count; i++) S.pl[i] += D.contrib[i] * fz;
             if (D.lps > S.maxLps) S.maxLps = D.lps;
@@ -243,6 +250,7 @@ namespace DeepSeaLantern.Core
             if (S.tree.Contains("t4")) { S.own[0] = 10; S.own[1] = 5; S.own[2] = 1; }
             S.nextGold = now + 30000; S.ch = "";
             S.req = null; S.reqNext = now + 60000;
+            Rogue.ResetRun(S, now);
             return g;
         }
 
@@ -321,6 +329,7 @@ namespace DeepSeaLantern.Core
             S.ups.Clear(); S.fx = new Effects(); S.tRun = now; S.ch = ""; S.lb = 0;
             if (S.tree.Contains("t4")) { S.own[0] = 10; S.own[1] = 5; S.own[2] = 1; }
             S.nextGold = now + 30000; S.req = null; S.reqNext = now + 60000;
+            Rogue.ResetRun(S, now);
             return g;
         }
 

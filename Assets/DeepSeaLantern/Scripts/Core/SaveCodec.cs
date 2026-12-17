@@ -45,6 +45,7 @@ namespace DeepSeaLantern.Core
             o["sE"] = S.sE; o["sS"] = S.sS; o["loops"] = (double)S.loops; o["cons"] = Set(S.cons); o["lb"] = (double)S.lb; o["lh"] = (double)S.lh;
             o["seenP"] = (double)S.seenP; o["rb"] = (double)S.rb; o["miss"] = (double)S.miss;
             o["dlog"] = S.dlog.Select(x => (object)new List<object> { (double)x.n, x.sec, x.g, x.run, x.ch ?? "" }).ToList();
+            o["rg"] = Rogue.ToObj(S.rg); // Unity版だけの項目（ブラウザ版は知らない項目を無視する）
             return MiniJson.Write(o);
         }
 
@@ -133,6 +134,7 @@ namespace DeepSeaLantern.Core
                     var e = x as List<object>; if (e == null || e.Count < 4) continue;
                     S.dlog.Add(new DiveLog { n = (int)AsNum(e[0]), sec = AsNum(e[1]), g = AsNum(e[2]), run = AsNum(e[3]), ch = e.Count > 4 ? (e[4] as string ?? "") : "" });
                 }
+            object rg; if (o.TryGetValue("rg", out rg)) S.rg = Rogue.FromObj(rg);
             return GameCore.FixState(S, now);
         }
 

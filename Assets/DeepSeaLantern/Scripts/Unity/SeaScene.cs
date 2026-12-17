@@ -8,7 +8,7 @@ using DeepSeaLantern.Core;
 
 namespace DeepSeaLantern
 {
-    public class SeaScene : MonoBehaviour
+    public partial class SeaScene : MonoBehaviour
     {
         public GameController gc;
         public RectTransform root;          // 場面の四角（pivot は左上）
@@ -54,7 +54,7 @@ namespace DeepSeaLantern
         readonly List<Part> parts = new List<Part>(); readonly Stack<Image> partPool = new Stack<Image>();
         class Ring { public float x, y, r0, r1, life, max, w; public Color col; public Image im; }
         readonly List<Ring> rings = new List<Ring>(); readonly Stack<Image> ringPool = new Stack<Image>();
-        class Pop { public float x, y, life, max; public bool big; public Text tx; }
+        class Pop { public float x, y, life, max, scale = 1; public bool big; public Color? col; public Text tx; }
         readonly List<Pop> pops = new List<Pop>(); readonly Stack<Text> popPool = new Stack<Text>();
 
         // lantern pieces
@@ -131,6 +131,7 @@ namespace DeepSeaLantern
             fb.onClick.AddListener(() => { if (fish != null) gc.OnFishClick(new Vector2(fishRt.anchoredPosition.x, -fishRt.anchoredPosition.y)); });
             var fglow = Glow(fishRt, Pal.A(Pal.Gold, .55f)); fglow.rectTransform.sizeDelta = new Vector2(150, 90); fglow.transform.SetAsFirstSibling();
             fishImg.gameObject.SetActive(false);
+            BuildRare();
         }
 
         const float VIG_MIN = .35f, VIG_MAX = .8f;
@@ -212,7 +213,7 @@ namespace DeepSeaLantern
         public Vector2 ScreenToScene(Vector2 screen)
         {
             Vector2 local;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, null, out local);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, gc != null ? gc.UICam : null, out local); // 場面はカメラに描かせている
             // root の pivot は左上
             return new Vector2(local.x + root.pivot.x * W, -(local.y - (1 - root.pivot.y) * H));
         }
@@ -348,7 +349,9 @@ namespace DeepSeaLantern
             rings.Add(new Ring { x = LX, y = LY - LR * .2f, r0 = r0, r1 = r1, max = max, w = w, col = col, im = im });
         }
         public void GoldRing() { AddRing(LR * .8f, LR * 2.4f, 1.1f, 5, Pal.Gold); }
-        public void PopText(float x, float y, string text, bool big)
+        public void PopText(float x, float y, string text, bool big) { PopText(x, y, text, big, null, 1); }
+        /// <summary>数字の演出。col で色、scale で大きさを変えられる（会心・レア個体用）</summary>
+        public void PopText(float x, float y, string text, bool big, Color? col, float scale)
         {
             Text tx;
             if (popPool.Count > 0) tx = popPool.Pop();
@@ -360,7 +363,7 @@ namespace DeepSeaLantern
                 var o = tx.gameObject.AddComponent<Outline>(); o.effectColor = new Color(0, .04f, .055f, .75f); o.effectDistance = new Vector2(2, -2);
             }
             tx.gameObject.SetActive(true); tx.text = text;
-            pops.Add(new Pop { x = x + (Rnd() - .5f) * 30, y = y, max = big ? 2.2f : 1.1f, big = big, tx = tx });
+            pops.Add(new Pop { x = x + (Rnd() - .5f) * 30, y = y, max = big ? 2.2f : 1.1f, big = big, tx = tx, col = col, scale = scale });
             if (pops.Count > 40) { var p0 = pops[0]; pops.RemoveAt(0); p0.tx.gameObject.SetActive(false); popPool.Push(p0.tx); }
         }
         public void ClearFx()
@@ -369,7 +372,7 @@ namespace DeepSeaLantern
             parts.Clear();
             foreach (var p in pops) { p.tx.gameObject.SetActive(false); popPool.Push(p.tx); }
             pops.Clear();
-            HideFish();
+            HideFish(); HideRare();
             visKey = "";
         }
 
@@ -441,6 +444,8 @@ namespace DeepSeaLantern
                 vignette.color = new Color(0, .01f, .02f, Mathf.Lerp(VIG_MIN, VIG_MAX, Mathf.Clamp01((float)dep / 11000f)));
             }
             bool fz = now < S.fx.f, cf = now < S.fx.c;
+            fever = Rogue.InFever(S, now);
+            Color feverCol = Color.HSVToRGB((t * .12f) % 1f, .6f, 1f);
 
             // rays
             float ray = Mathf.Max(0, 1 - (float)dep / 1100);
@@ -452,7 +457,7 @@ namespace DeepSeaLantern
                 im.rectTransform.sizeDelta = new Vector2(W * .21f, H * .8f);
                 im.color = new Color(180 / 255f, 240 / 255f, 1, .09f * ray * 2.2f);
             }
-            Dot(fzGlow, W / 2, H / 2, Mathf.Max(W, H) * .7f, Pal.Coral, fz ? .12f + .04f * Mathf.Sin(t * 4) : 0);
+            Dot(fzGlow, W / 2, H / 2, Mathf.Max(W, H) * .7f, fever ? feverCol : Pal.Coral, fever ? .2f + .07f * Mathf.Sin(t * 8) : fz ? .12f + .04f * Mathf.Sin(t * 4) : 0);
             Dot(cfGlow, LX, LY, Mathf.Max(W, H) * .5f, Pal.Gold, cf ? .12f : 0);
 
             // trench walls
@@ -514,11 +519,14 @@ namespace DeepSeaLantern
                 if (p.life > p.max) { p.tx.gameObject.SetActive(false); popPool.Push(p.tx); pops.RemoveAt(k); continue; }
                 float f = p.life / p.max, al = f < .7f ? 1 : 1 - (f - .7f) / .3f;
                 int sz = Mathf.RoundToInt(p.big ? Mathf.Max(22, Mathf.Min(36, W / 16)) : Mathf.Max(15, Mathf.Min(21, W / 28))) + 4;
-                p.tx.fontSize = sz;
+                // 大きい数字は出た瞬間にぽんと膨らむ（easeOutBack）
+                float punch = p.scale > 1 ? 1 + (p.scale - 1) * EaseOutBack(Mathf.Clamp01(p.life / .25f)) : 1;
+                p.tx.fontSize = Mathf.RoundToInt(sz * punch);
                 p.tx.rectTransform.anchoredPosition = new Vector2(p.x, -(p.y - f * (p.big ? 50 : 70)));
-                var c = p.big ? Pal.Gold : Pal.Hex("#e8fffb"); c.a = al; p.tx.color = c;
+                var c = p.col ?? (p.big ? Pal.Gold : Pal.Hex("#e8fffb")); c.a = al; p.tx.color = c;
             }
             MoveFish(dt);
+            MoveRare(dt);
         }
 
         void UpdateAgent(Agent a, float t, float dt)
@@ -672,7 +680,8 @@ namespace DeepSeaLantern
             string tint = gc.LanternTint();
             if (tint == "rainbow") col = Color.HSVToRGB(((t * 40) % 360) / 360f, .85f, 1f) * .5f + Color.white * .5f;
             else if (!string.IsNullOrEmpty(tint)) col = Pal.Hex(tint);
-            if (cf) col = Pal.Gold; else if (fz) col = Pal.Hex("#ff9e7a");
+            if (cf) col = Pal.Gold; else if (fever) col = Color.Lerp(Color.HSVToRGB((t * .12f) % 1f, .6f, 1f), Color.white, .2f); else if (fz) col = Pal.Hex("#ff9e7a");
+            if (fever) power = Mathf.Min(1.4f, power + .4f);
             col.a = 1;
             float r = LR, p = 1 + pulse * .12f;
             float y = LY + Mathf.Sin(t * 1.1f) * LR * .06f;

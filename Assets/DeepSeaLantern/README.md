@@ -3,6 +3,23 @@
 ブラウザ版「深海ランタン」を Unity / C# に移したものです。
 生き物12種、強化141個、潜航と真珠、深淵の記憶、試練6つ、依頼、図鑑、還流と星座、実績105個、留守中の進み、セーブまで入っています。
 
+## ドパ要素（コンボ・大発光・レア個体・遺物ドラフト）
+
+- **コンボと会心**：1.2秒以内に続けて触れるとコンボが伸び、クリックの光が最大 ×3（遺物で上限が伸びる）。音もコンボに合わせて五音音階で上がっていく。4%の確率で会心（×10）。25・50・100… の節目でファンファーレ。
+- **深海の大発光（フィーバー）**：触れたり待ったりするとゲージがたまり、満タンで20秒間、光/秒もクリックも ×5。曲が始まり（ローパスが開いていく）、画面に光の嵐、ブルームと色収差が強まる。
+- **臨時イベント**：4〜9分ごとにランダムで「大潮（臨時の大発光）」「光魚の群れ」「レア個体の大移動」「流れ星」。
+- **レア個体**：光輪をまとった生き物がときどき泳いでくる。コモン62%・レア27%・激レア9%・幻2%。光輪の色が珍しさのしるし。幻をつかまえると大発光が始まる。
+- **遺物ドラフト（ローグライク）**：この潜航で集めた光が 300・3万・300万… の節目に届くと、遺物を3つから1つ選べる（全31種・コモン〜伝説・重ねがけあり・引き直し1回）。潜航すると手放すので、毎回ちがう組み合わせで潜れる。遺物図鑑と記録は残る。
+- 数値は `Scripts/Core/Rogue.cs` の上の方の定数（`FEVER_MS`・`DRAFT_AT`・遺物の一覧など）で調整できる。
+
+## Unity の機能で入れた演出
+
+- **ポストプロセス**（`PostFx.cs` + `Resources/DeepSeaLanternPostFx.shader`）：Built-in パイプラインの `OnRenderImage` で、ブルーム・画面のゆれ・色収差・彩度・フラッシュ。海の場面を描く Canvas を Screen Space - Camera にして、右のパネルや通知は Overlay の Canvas に分けたので、文字の多いパネルはにじまない。
+- **ParticleSystem**（`FxParticles.cs`）：大発光の光の嵐（Noise・Velocity over Lifetime）、会心やレア個体の火花（Trails・Limit Velocity）、泡、流れ星。加算合成のシェーダーは `Resources` にある。
+- **オーディオフィルター**（`Sfx.Dopa.cs`）：大発光の曲に AudioLowPassFilter（始まりでフィルターが開く）、ファンファーレに AudioReverbFilter（Cave）と AudioEchoFilter。
+- **UI の動き**：遺物カードの easeOutBack での登場とホバーの拡大、数字の弾み、見出しのアニメーション、スマホでは振動。
+- 設定タブで「光のにじみ（ブルーム）」と「画面のゆれと色のずれ」を切れる（`PlayerPrefs` に保存）。
+
 ## 動かし方
 
 1. Unity Hub で新しいプロジェクトを作る（Unity 2022.3 LTS か Unity 6、テンプレートは「2D」か「3D」のどちらでも可）
@@ -35,12 +52,15 @@
 ## ファイル
 
 - `Scripts/Core/` … ゲームの計算（UnityEngine を使わない純粋な C#）
-- `Scripts/Unity/GameController.cs` … 起動・画面・ゲームの流れ
-- `Scripts/Unity/SeaScene.cs` … 海の場面（生き物・ランタン・光魚・粒）
+- `Scripts/Core/Rogue.cs` … コンボ・会心・大発光・レア個体・遺物ドラフト・臨時イベントの計算
+- `Scripts/Unity/GameController.cs` … 起動・画面・ゲームの流れ（`GameController.Dopa.cs` にドパ要素の画面）
+- `Scripts/Unity/SeaScene.cs` … 海の場面（生き物・ランタン・光魚・粒。`SeaScene.Rare.cs` にレア個体）
+- `Scripts/Unity/PostFx.cs` / `FxParticles.cs` … ポストプロセスと ParticleSystem の演出
 - `Scripts/Unity/ProcArt.cs` … 絵をコードで描く
-- `Scripts/Unity/Sfx.cs` … 効果音と環境音をコードで作る
+- `Scripts/Unity/Sfx.cs` … 効果音と環境音をコードで作る（`Sfx.Dopa.cs` に大発光の曲など）
 - `Scripts/Unity/UIKit.cs` … UI 部品
 - `Resources/DeepSeaLanternUIAdditive.shader` … 光を足し算で重ねる UI シェーダー
+- `Resources/DeepSeaLanternPostFx.shader` / `DeepSeaLanternParticleAdd.shader` … ポストプロセスとパーティクル用
 - `Tests/Editor/` … 計算部分のテスト（Window > General > Test Runner の EditMode で実行）
 
 ## 確かめたこと・まだのこと
