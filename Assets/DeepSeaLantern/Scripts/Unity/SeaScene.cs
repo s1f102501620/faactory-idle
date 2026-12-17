@@ -69,6 +69,7 @@ namespace DeepSeaLantern
 
         float sceneT;
         float lastSkyDepth = -1;
+        PointerTracker tracker;
         System.Random rng = new System.Random();
         float Rnd() { return (float)rng.NextDouble(); }
 
@@ -391,7 +392,7 @@ namespace DeepSeaLantern
             float t = sceneT;
             var S = gc.S; var D = gc.D; double now = gc.now;
             pointer = null;
-            var tracker = sky.GetComponent<PointerTracker>();
+            if (tracker == null) tracker = sky.GetComponent<PointerTracker>();
             if (tracker != null && tracker.screenPos.HasValue) pointer = ScreenToScene(tracker.screenPos.Value);
 
             RebuildAgents();

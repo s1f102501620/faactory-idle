@@ -25,6 +25,16 @@ namespace DeepSeaLantern
         List<Producer> P { get { return GameData.P; } }
 
         const string SAVE_FILE = "deep-sea-lantern-save.json";
+
+        // ---------- tunables（再生中に Inspector の DeepSeaLantern オブジェクトで調整できる） ----------
+        [Header("Timing")]
+        [Tooltip("自動保存の間隔（秒）")] [SerializeField, Min(1f)] float autosaveSec = 15f;
+        [Tooltip("ゲームの計算と画面更新の間隔（秒）")] [SerializeField, Range(.02f, .5f)] float logicTickSec = .1f;
+        [Tooltip("場面の下に出るひとことの間隔（秒）")] [SerializeField, Min(2f)] float tickerSec = 16f;
+        [Tooltip("光/秒のグラフに記録する間隔（秒）")] [SerializeField, Min(1f)] float histSampleSec = 10f;
+        [Header("Performance")]
+        [Tooltip("前面にあるときの目標フレームレート")] [SerializeField, Range(15, 240)] int activeFps = 60;
+        [Tooltip("ほかのウィンドウを見ているときのフレームレート（光の計算は実時間なので進みは変わらない）")] [SerializeField, Range(1, 60)] int backgroundFps = 10;
         string SavePath { get { return Path.Combine(Application.persistentDataPath, SAVE_FILE); } }
 
         // ---------- bootstrap ----------
@@ -80,7 +90,7 @@ namespace DeepSeaLantern
 
         void Start()
         {
-            Application.targetFrameRate = 60;
+            Application.targetFrameRate = activeFps;
             SetupCameraAndEvents();
             sfx = gameObject.AddComponent<Sfx>();
             BuildUI();
@@ -346,7 +356,7 @@ namespace DeepSeaLantern
         // ---------- life ----------
         GameObject reqBox; Text reqT, reqP; RectTransform reqFill;
         readonly Dictionary<string, Button> segBtn = new Dictionary<string, Button>();
-        class PRow { public GameObject go; public Image bg; public Text name, desc, cost, each, own; public RectTransform prog; public GameObject best; public Image icon; public RectTransform iconRt; }
+        class PRow { public GameObject go; public Image bg; public Text name, desc, cost, each, own; public RectTransform prog; public GameObject best; public Image icon; public RectTransform iconRt; public Image[] iconImgs; public int iconState = -1; }
         readonly PRow[] prow = new PRow[12];
 
         void BuildLife(Transform p)
@@ -378,7 +388,7 @@ namespace DeepSeaLantern
                 var b = im.gameObject.AddComponent<Button>(); b.targetGraphic = im; b.transition = Selectable.Transition.ColorTint;
                 b.onClick.AddListener(() => ClickProducer(ii));
                 var holder = UIKit.RT("IconHolder", im.transform); holder.anchorMin = holder.anchorMax = new Vector2(0, .5f); holder.pivot = new Vector2(0, .5f); holder.anchoredPosition = new Vector2(14, 0); holder.sizeDelta = new Vector2(64, 64);
-                var ic = MakeIcon(holder, i, 64); ic.anchorMin = Vector2.zero; ic.anchorMax = Vector2.one; ic.offsetMin = ic.offsetMax = Vector2.zero; r.iconRt = ic; r.icon = ic.GetComponent<Image>();
+                var ic = MakeIcon(holder, i, 64); ic.anchorMin = Vector2.zero; ic.anchorMax = Vector2.one; ic.offsetMin = ic.offsetMax = Vector2.zero; r.iconRt = ic; r.icon = ic.GetComponent<Image>(); r.iconImgs = ic.GetComponentsInChildren<Image>(true);
                 r.name = UIKit.Txt(im.transform, "", 20, Pal.Ink, TextAnchor.UpperLeft, FontStyle.Bold); Place(r.name.rectTransform, 92, 10, 110, 28);
                 r.desc = UIKit.Txt(im.transform, "", 15, Pal.Mut, TextAnchor.UpperLeft); Place(r.desc.rectTransform, 92, 38, 110, 22); r.desc.horizontalOverflow = HorizontalWrapMode.Wrap; r.desc.verticalOverflow = VerticalWrapMode.Truncate;
                 r.cost = UIKit.Txt(im.transform, "", 17, Pal.Gold, TextAnchor.UpperLeft, FontStyle.Bold); Place(r.cost.rectTransform, 92, 64, 110, 24); r.cost.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -393,6 +403,13 @@ namespace DeepSeaLantern
                 r.go.SetActive(false);
                 prow[i] = r;
             }
+        }
+        /// <summary>アイコンを影絵（まだ見ぬ生き物）か元の色にする。変わったときだけ塗り直す</summary>
+        static void SetIconLit(PRow r, bool lit)
+        {
+            int st = lit ? 1 : 0; if (r.iconState == st) return; r.iconState = st;
+            var c = lit ? Color.white : new Color(.05f, .05f, .05f, 1);
+            foreach (var im in r.iconImgs) im.color = c;
         }
         static void Place(RectTransform rt, float left, float top, float right, float h)
         {
@@ -486,14 +503,14 @@ namespace DeepSeaLantern
                     double c1 = GameCore.CostP(S, D, i, 1);
                     r.name.text = "？？？"; r.desc.text = "まだ見ぬ深海の生き物";
                     r.cost.text = C(F(c1), S.lux < c1 ? Pal.BadHex : Pal.GoldHex); r.each.text = ""; r.own.text = "";
-                    r.icon.color = new Color(.05f, .05f, .05f, 1); foreach (var im in r.iconRt.GetComponentsInChildren<Image>()) im.color = new Color(.05f, .05f, .05f, 1);
+                    SetIconLit(r, false);
                     r.bg.color = Pal.A(Color.white, .015f); r.best.SetActive(false); r.prog.anchorMax = new Vector2(0, 0);
                     if (S.lux >= c1) { S.seenP = Math.Max(S.seenP, i); Toast("新しい生き物", p.n + "が姿を見せた", ""); }
                     continue;
                 }
                 if (r.go.activeSelf != un) r.go.SetActive(un);
                 if (!un) continue;
-                foreach (var im in r.iconRt.GetComponentsInChildren<Image>()) im.color = Color.white;
+                SetIconLit(r, true);
                 long k = AmtOf(i); double c = GameCore.CostP(S, D, i, k); bool cap = GameCore.Capped(S, D, i), ok = S.lux >= c && !cap;
                 r.bg.color = ok ? Pal.A(Pal.Glow, .07f) : Pal.A(Color.white, .025f);
                 r.name.text = p.n; r.desc.text = p.d;
@@ -635,9 +652,13 @@ namespace DeepSeaLantern
             var th = Row(p, 8); H3(th.transform, "深淵の記憶"); tAvail = SmallT(th.transform, "");
             treeList = UIKit.VList(p, "Tree", 8).transform;
         }
-        void UpdAbyss()
+        void UpdAbyss(bool visible)
         {
             double g = GameCore.PearlGain(S);
+            bool showBd = g > 0 && g >= Math.Max(3, S.pE * 0.75);
+            SetBadge("abyss", showBd ? "!" : null);
+            // ここから下はタブを開いているときだけ（見えない一覧を 0.1 秒ごとに組み立てない）
+            if (!visible) return;
             pGain.text = "+" + F(g) + " 粒";
             pHave.text = F(GameCore.TreeAvail(S)) + " / " + F(S.pE);
             pBonus.text = "光 +" + F(D.pe * GameCore.PearlEff(S.pE) * 100) + "%";
@@ -645,9 +666,7 @@ namespace DeepSeaLantern
             UIKit.SetBar(pBar, (float)Math.Max(0, Math.Min(1, (S.life - lo) / (hi - lo))));
             pNext.text = (g > 0 ? "次の真珠まで あと " : "最初の真珠まで あと ") + F(Math.Max(0, hi - S.life)) + " の光（累計）";
             diveBtn.interactable = g > 0 && !transitioning;
-            bool showBd = g > 0 && g >= Math.Max(3, S.pE * 0.75);
             pTip.text = showBd ? C(B("潜りどきです。真珠の効果が大きく伸びます。"), Pal.GoldHex) : S.pE == 0 ? "目安：最初は真珠が3粒たまったころが潜りどき。" : "目安：いま持っている真珠と同じくらい増えるころが潜りどき。";
-            SetBadge("abyss", showBd ? "!" : null);
             UpdTrials();
             UpdRet();
             string sig = string.Join(",", S.tree.OrderBy(x => x)) + "|" + GameCore.TreeAvail(S) + "|" + S.auto.u + S.auto.p + "|" + S.set.fmt + "|" + string.Join(",", S.cons.OrderBy(x => x));
@@ -742,7 +761,7 @@ namespace DeepSeaLantern
                         transitioning = false;
                         double got = GameCore.DoReturn(S, now); D = GameCore.Recalc(S);
                         scene.ClearFx(); lastZone = "";
-                        upSig = ""; treeSig = ""; chSig = ""; kSig = "";
+                        InvalidateViews();
                         Toast("還流した · 星砂 +" + F(got) + " 粒", "光は海をめぐり、また水面から始まる。" + (S.loops + 1) + "度目の海へ。", "gl");
                         Save();
                     }));
@@ -812,7 +831,7 @@ namespace DeepSeaLantern
                 if (chId == null && GameCore.PearlGain(S) <= 0) return;
                 double g = chId != null ? GameCore.StartCh(S, chId, now) : GameCore.Dive(S, now); D = GameCore.Recalc(S);
                 scene.ClearFx();
-                upSig = ""; treeSig = ""; chSig = "";
+                InvalidateViews();
                 if (chId != null) Toast("試練「" + GameData.CI[chId].n + "」", GameData.CI[chId].d + "。真珠 +" + F(g) + " 粒", "gold");
                 else Toast("潜航した · 真珠 +" + F(g) + " 粒", GameData.DIVE_LINES[(S.dives - 1) % GameData.DIVE_LINES.Length], "gl");
                 Save();
@@ -1031,7 +1050,7 @@ namespace DeepSeaLantern
             var fr = Row(b1.transform, 8);
             foreach (var kv in new[] { new[] { "jp", "万・億・兆" }, new[] { "en", "K・M・B" }, new[] { "sci", "指数（1.23e45）" } })
             {
-                string id = kv[0]; var b = UIKit.Btn(fr.transform, kv[1], 17, () => { S.set.fmt = id; SyncSettings(); upSig = ""; achSig = ""; treeSig = ""; kSig = ""; chSig = ""; dexKey = ""; dlogSig = ""; }, null, 42);
+                string id = kv[0]; var b = UIKit.Btn(fr.transform, kv[1], 17, () => { S.set.fmt = id; SyncSettings(); InvalidateViews(); }, null, 42);
                 fmtBtn[id] = b;
             }
             var b2 = Box(p, Pal.A(Color.white, .02f)); H3(b2.transform, "演出");
@@ -1043,7 +1062,7 @@ namespace DeepSeaLantern
             var b3 = Box(p, Pal.A(Color.white, .02f)); H3(b3.transform, "ランタンの色");
             skinBox = UIKit.VList(b3.transform, "Skins", 6).transform;
             var b4 = Box(p, Pal.A(Color.white, .02f)); H3(b4.transform, "セーブ");
-            SmallT(b4.transform, "この端末に自動で保存されます（15秒ごと）。別の端末やブラウザ版へ移すときは書き出しを使ってください。ブラウザ版で書き出した文字列も読み込めます。");
+            SmallT(b4.transform, "この端末に自動で保存されます（" + Mathf.RoundToInt(autosaveSec) + "秒ごと）。別の端末やブラウザ版へ移すときは書き出しを使ってください。ブラウザ版で書き出した文字列も読み込めます。");
             var sr = Row(b4.transform, 10); SmallBtn(sr.transform, "いま保存する", () => Save()); savedAt = SmallT(sr.transform, "");
             SmallT(b4.transform, "書き出し");
             expField = MakeInput(b4.transform, "", true, 90);
@@ -1202,7 +1221,7 @@ namespace DeepSeaLantern
             if (tab == "life" || force) { UpdProducers(); UpdReq(); }
             if (tab == "set" || force) UpdSkins();
             UpdUpgrades(force && tab == "up");
-            UpdAbyss();
+            UpdAbyss(tab == "abyss" || force);
             if (tab == "ach") UpdAch(force);
             if (tab == "stat" && (force || Time.unscaledTime - lastSlow > .9f)) { UpdStats(); lastSlow = Time.unscaledTime; }
         }
@@ -1246,7 +1265,7 @@ namespace DeepSeaLantern
             if (!started) return;
             ApplyLayout(false);
             logicAcc += Time.unscaledDeltaTime;
-            if (logicAcc >= .1f) { logicAcc = 0; Logic(); }
+            if (logicAcc >= logicTickSec) { logicAcc = 0; Logic(); }
             if (sfx != null) sfx.SetDepth(GameCore.Depth(S.life));
             HandleKeys();
         }
@@ -1327,7 +1346,7 @@ namespace DeepSeaLantern
                 }
             }
             if (now - lastReq > 500) { lastReq = now; ReqTick(); }
-            if (now >= nextTickMs) { nextTickMs = now + 16000; TickerNext(); }
+            if (now >= nextTickMs) { nextTickMs = now + tickerSec * 1000; TickerNext(); }
             // trials
             var cdone = GameCore.CheckCh(S);
             if (cdone != null)
@@ -1363,9 +1382,9 @@ namespace DeepSeaLantern
                 if (S.set.tab != "ach") { unseen += got.Count; SetBadge("ach", unseen.ToString()); }
                 achSig = "";
             }
-            if (now - lastHist > 10000) { lastHist = now; SampleHist(); }
+            if (now - lastHist > histSampleSec * 1000) { lastHist = now; SampleHist(); }
             UpdAll(false);
-            if (t - lastSaveMs > 15000) { lastSaveMs = t; Save(); }
+            if (t - lastSaveMs > autosaveSec * 1000) { lastSaveMs = t; Save(); }
         }
 
         void HandleKeys()
@@ -1399,10 +1418,16 @@ namespace DeepSeaLantern
         void AfterLoad()
         {
             D = GameCore.Recalc(S);
-            upSig = ""; treeSig = ""; achSig = ""; kSig = ""; chSig = ""; skinSig = ""; dexKey = ""; dlogSig = ""; mixKey = ""; lastZone = "";
+            InvalidateViews(); lastZone = "";
+            hist.Clear(); lastHist = 0;
             scene.ResetAgents();
             SyncSeg(); SyncSettings(); SetTab(string.IsNullOrEmpty(S.set.tab) ? "life" : S.set.tab);
             hintCg.alpha = S.clicks >= 3 ? 0 : 1;
+        }
+        /// <summary>一覧の「作り直し」の印をまとめて消す（次の更新で全部組み直される）</summary>
+        void InvalidateViews()
+        {
+            upSig = ""; treeSig = ""; achSig = ""; kSig = ""; chSig = ""; skinSig = ""; dexKey = ""; dlogSig = ""; mixKey = "";
         }
         void Save()
         {
